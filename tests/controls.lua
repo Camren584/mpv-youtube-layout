@@ -1,6 +1,7 @@
 -- Run against an isolated, paused test clip as described in README.md.
 -- Exercise mpv's real input dispatcher, rather than calling OSC internals.
 local failures=0
+local originalMax=mp.get_property_number("volume-max")
 local function expect(prop,value,tolerance)
     local actual=mp.get_property_native(prop)
     if actual==value or (tolerance and type(actual)=="number" and math.abs(actual-value)<tolerance) then
@@ -48,9 +49,30 @@ local tasks={
     function() click() end,
     function() move(1100,577) end,
     function() click() end,
-    function() move(1100,393) end,
+    function() move(1100,550) end,
+    function() down() end,
+    function() move(1206,550) end,
+    function() up() end,
+    function() expect("speed",3,.01) move(970,550) end,
     function() click() end,
-    function() expect("speed",1.25,.01) key("ESC") key("r") end,
+    function() expect("speed",2.95,.01) key("UP") end,
+    function() expect("speed",3,.01) key("WHEEL_DOWN") end,
+    function() expect("speed",2.95,.01) move(1041,606) end,
+    function() click() end,
+    function() expect("speed",1.25,.01) move(962,436) end,
+    function() click() end,
+    function() move(1220,338) end,
+    function() click() end,
+    function() expect("volume-max",200) expect("volume",80,1) key("ESC") move(84,692) end,
+    function() move(140,692) end,
+    function() down() end,
+    function() expect("volume",150,1) move(154,692) end,
+    function() up() key("WHEEL_UP") end,
+    function() expect("volume",200,1) key("g") end,
+    function() move(1220,338) end,
+    function() click() end,
+    function() expect("volume-max",originalMax) expect("volume",100,1) key("ESC") key("UP") end,
+    function() expect("volume",100,1) key("r") end,
     function() expect("loop-file","inf") key("r") key("a") end,
     function() expect("keep-open","always") key("a") key("h") end,
     function() expect("video-margin-ratio-right",344/1280,.01) key("ESC") end,
@@ -66,9 +88,24 @@ local tasks={
     function() expect("pause",false) mp.commandv("keydown","SPACE") end,
     function() end,
     function() expect("speed",2,.01) mp.commandv("keyup","SPACE") end,
-    function() expect("speed",1.25,.01) expect("pause",false) end,
+    function()
+        expect("speed",1.25,.01)
+        expect("pause",false)
+        mp.set_property_native("pause",true)
+        mp.commandv("loadfile",mp.get_property("path"),"append")
+    end,
+    function() expect("playlist-count",2) move(136,692) end,
+    function() click() end,
+    function() end,
+    function() expect("playlist-pos",1) move(88,692) end,
+    function() click() end,
+    function() end,
+    function() expect("playlist-pos",0) end,
 }
+local started=false
 mp.register_event("file-loaded",function()
+    if started then return end
+    started=true
     local i=0
     local function step()
         i=i+1
@@ -82,4 +119,4 @@ mp.register_event("file-loaded",function()
     end
     mp.add_timeout(.6,step)
 end)
-mp.add_timeout(30,function() mp.commandv("quit",99) end)
+mp.add_timeout(45,function() mp.commandv("quit",99) end)

@@ -6,7 +6,7 @@ A YouTube-style desktop player built as a single mpv Lua script. Move the pointe
 
 ![Fullscreen player with the expanded volume slider and M shortcut](docs/player.jpg)
 
-[Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
+[Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
 
 ## Install
 
@@ -67,9 +67,9 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 | Seek by percentage | 0 through 9 for 0% through 90% |
 | Jump to start or end | Home or End |
 | Previous or next chapter | Ctrl+Left or Ctrl+Right |
-| Previous or next video | Shift+P or Shift+N |
+| Previous or next video | The paired playlist buttons, Shift+P or Shift+N |
 | Previous or next frame | Comma or period |
-| Adjust playback speed | < or > |
+| Adjust playback speed | < or > for 0.25× steps, or Settings → Playback speed |
 | Mute or unmute | M or click the speaker |
 | Change volume | Up or Down, scroll on the speaker, or drag its expanded slider |
 | Toggle captions | C |
@@ -83,12 +83,25 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 
 Drag the red timeline handle to preview a position and release to seek. Pull upward during the drag for ten times finer horizontal control. Repeated skips in the same direction accumulate in a red badge. Click the time display to toggle remaining time. Drag on empty video to move a window.
 
-Right-click for loop, copy, screenshot and diagnostics actions. The settings menu supports the wheel, arrows and Enter. The sleep timer pauses playback. Stable volume uses FFmpeg's `dynaudnorm` filter and voice boost uses a midrange equalizer. These settings depend on the filters in your mpv build.
+When paused, the controls fade after five seconds of inactivity, even if the pointer rests on a button. Move the mouse to bring them back. Open menus, panels and active drags stay visible.
+
+In a playlist, hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Press **P** to see the playlist with thumbnails for local videos. Very narrow windows omit the paired buttons.
+
+### Settings and captions
+
+Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to open Settings. Use the wheel, arrows and Enter to navigate.
+
+- **Playback speed** — Drag from 0.25× to 3×. The minus and plus buttons, wheel and Up/Down keys adjust by 0.05×. Presets apply immediately. Choose **1.0** to reset, then use the back arrow or Enter to return to Settings.
+- **Volume boost** — Replaces Voice boost. Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Drag, scroll or use Up/Down outside the menu. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
+- **Stable volume** — Smooths changes in loudness with FFmpeg’s `dynaudnorm` audio filter. Select an audio track first. The filter must be available in your mpv build.
+- **Transcript** — Press **V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
+- **Sleep timer** — Pauses playback after the chosen interval.
 
 ## Media and platform support
 
-- Preview frames come from a second mpv process, one request at a time, with a temporary cache of up to 32 frames. The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. The timeline still shows timestamps without frames.
-- Chapters use the file's chapter list. The transcript uses text cues currently loaded by mpv. Image subtitles and media without text captions cannot provide a transcript. Quality selects among video tracks actually exposed by the file or stream.
+- For local seek previews, Tethys starts a silent mpv decoder as the pointer approaches the timeline, reuses it while scrubbing and closes it after ten idle seconds. Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. Only visible playlist entries and hovered neighbors are requested. Up to 32 temporary frames are cached per video.
+- The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. Set `thumbnails=no` to keep the timeline timestamps and disable preview processes.
+- Chapters use the file's chapter list. Quality selects among video tracks actually exposed by the file or stream.
 - The floating action row provides loop, screenshot, transcript, copy, chapters, miniplayer and more options. There is no account integration, voting, comments, shopping or cloud transcription. Clipboard, dragging and window placement depend on platform support.
 - Stats display mpv's own frame, codec, cache and audio information. Shortcuts are read from active input bindings. See the [mpv manual](https://mpv.io/manual/master/) for property and command details.
 
@@ -99,6 +112,7 @@ Place overrides in `script-opts/tethys.conf` under the mpv configuration directo
 ```ini
 scale=1
 hideDelay=2.6
+pauseHideDelay=5
 skipBy=5
 skipByMore=10
 volumeStep=5
@@ -124,7 +138,7 @@ From the repository root, run the following commands with mpv on PATH. Use a fre
 
 ```sh
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
-mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --no-audio --pause --volume=60 --script=osc_tethys.lua --script=tests/controls.lua sample.mp4
+mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=osc_tethys.lua --script=tests/controls.lua sample.mp4
 ```
 
 This project is a fork of [Zren/mpv-osc-tethys](https://github.com/Zren/mpv-osc-tethys). The legacy thumbnail worker retains its original licensing and credits.

@@ -4,7 +4,7 @@ local mp = require "mp"
 local utils = require "mp.utils"
 local assdraw = require "mp.assdraw"
 local opts = {
-    scale = 1, hideDelay = 2.6, skipBy = 5, skipByMore = 10, volumeStep = 5,
+    scale = 1, hideDelay = 2.6, pauseHideDelay = 5, skipBy = 5, skipByMore = 10, volumeStep = 5,
     showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true,
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,
@@ -16,6 +16,54 @@ local set, cmd, clock = mp.set_property_native, mp.commandv, mp.get_time
 local fmt, min, max, floor, abs = string.format, math.min, math.max, math.floor, math.abs
 local function clamp(x, a, b) return max(a, min(x, b)) end
 local function round(x) return floor(x + .5) end
+local windows=package.config:sub(1,1)=="\\"
+local tmp=windows and (os.getenv("TEMP") or os.getenv("TMP")) or (os.getenv("TMPDIR") or "/tmp")
+local function tempBase(token) return utils.join_path(tmp,"tethys-"..token) end
+
+-- The same file runs in a private, paused mpv for local scrubbing. Keep the
+-- demuxer and decoder open across seeks. Only one numeric request can be in
+-- flight, and a rename publishes each complete frame to the parent.
+local function previewWorker(base)
+    local ready,busy=false,false
+    local last=clock()
+    mp.register_event("playback-restart",function()
+        ready=true
+        if not busy then return end
+        local frame=mp.command_native({"screenshot-raw","video","bgra"})
+        if not frame or frame.format~="bgra" then return cmd("quit",1) end
+        local file=io.open(base..".part","wb")
+        if not file then return cmd("quit",1) end
+        local bytes=frame.w*4
+        if frame.stride==bytes then file:write(frame.data)
+        else
+            for row=0,frame.h-1 do
+                local off=row*frame.stride
+                file:write(frame.data:sub(off+1,off+bytes))
+            end
+        end
+        file:close()
+        if not os.rename(base..".part",base..".ready") then return cmd("quit",1) end
+        busy=false
+        last=clock()
+    end)
+    mp.add_periodic_timer(.016,function()
+        if clock()-last>20 then return cmd("quit") end
+        if busy or not ready then return end
+        local req=io.open(base..".req","r")
+        if not req then return end
+        local t=tonumber(req:read("*l"))
+        req:close()
+        if not t or not os.remove(base..".req") then return end
+        last,busy=clock(),true
+        cmd("seek",t,"absolute+exact")
+    end)
+end
+local token=mp.get_opt("tethysworker")
+if token and token:match("^%d+%-%d+%-%d+$") then
+    previewWorker(tempBase(token))
+    return
+end
+
 local function timecode(t)
     t = max(0, floor(t or 0))
     if t >= 3600 then return fmt("%d:%02d:%02d", floor(t/3600), floor(t/60)%60, t%60) end
@@ -40,7 +88,7 @@ local overlay = mp.create_osd_overlay("ass-events")
 overlay.z = 1000
 local s = {playlist={},fade=1, last=clock(), frame=0, chapters={}, tracks={}, mx=-1, my=-1,
     spin=0, vol=0, seek=0, dock=0, stats=false, offset=0, page=0, actions={}, keys={}}
-local function wake() s.last=clock() end
+local function wake() s.last=clock() s.refresh=0 end
 local function flash(label, icon)
     s.flash={text=label,icon=icon,at=clock()}
 end
@@ -138,22 +186,31 @@ local function icon(name,x,y,d,c,a,angle)
 end
 
 
--- One asynchronous decoder at a time, shared by the seek preview and visible
--- chapter rows. Drop queued requests as soon as the pointer or page changes.
-local thumbs={cache={},active={},wanted={},serial=0}
-local windows=package.config:sub(1,1)=="\\"
+-- Seek frames use numeric keys. Playlist covers use normalized file paths.
+local thumbs={cache={},active={},wanted={},failed={},serial=0}
 local decoder=windows and mp.command_native({"expand-path","~~exe_dir/mpv.exe"}) or "mpv"
-local tmp=windows and (os.getenv("TEMP") or os.getenv("TMP")) or (os.getenv("TMPDIR") or "/tmp")
+local script=debug and debug.getinfo(1,"S").source:match("^@(.+)$")
+if script then script=mp.command_native({"normalize-path",script}) end
+local function ticket()
+    thumbs.serial=thumbs.serial+1
+    return fmt("%d-%d-%d",utils.getpid(),floor(clock()*1000),thumbs.serial)
+end
+local function stopWorker()
+    local worker=thumbs.worker
+    thumbs.worker=nil
+    if worker then mp.abort_async_command(worker.job) end
+end
 local function removeThumb(t)
     if t.path then os.remove(t.path) end
 end
 local function flushThumbs()
     for id in pairs(thumbs.active) do cmd("overlay-remove",id) end
     thumbs.active,thumbs.wanted={},{}
-    if thumbs.job then mp.abort_async_command(thumbs.job) end
+    stopWorker()
+    if thumbs.job then mp.abort_async_command(thumbs.job.id) thumbs.job=nil end
     for _,t in pairs(thumbs.cache) do removeThumb(t) end
     thumbs.cache={}
-    thumbs.failed=nil
+    thumbs.failed,thumbs.cold={},nil
 end
 -- Round the alpha channel of each BGRA tile once, before mapping it into
 -- the overlay. Only the corner scanlines need to be touched.
@@ -175,21 +232,37 @@ local function roundTile(path,w,h)
     end
     file:close()
 end
-local function preview(id,time,x,y,w,h)
-    if not opts.thumbnails or not tmp or not s.source or thumbs.failed then return end
-    local key=clamp(round(time*2)/2,0,max(0,s.duration-.15))
+local function frameKey(time)
+    return clamp(round(time*2)/2,0,max(0,s.duration-.15))
+end
+local function preview(id,time,x,y,w,h,source)
+    if not opts.thumbnails or not tmp or not (source or s.source) then return end
+    local key=source or frameKey(time)
     local display=key
-    if id==40 and not thumbs.cache[key] then
+    if id==40 and not source and not thumbs.cache[key] then
         local dist=clamp(s.duration/25,2,15)
         for k in pairs(thumbs.cache) do
-            if abs(k-key)<dist then display,dist=k,abs(k-key) end
+            if type(k)=="number" and abs(k-key)<dist then display,dist=k,abs(k-key) end
         end
     end
     local t=thumbs.cache[display]
     thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale)}
     if t then t.used=now return true end
 end
-local function decode(key)
+local function playlistPreview(id,item,x,y)
+    local path=item and item.filename
+    if not opts.thumbnails or not path or path:find("://",1,true) or item.cover==false then return end
+    if item.cover==nil then
+        -- Opening a playlist must never initiate requests to unfamiliar URLs.
+        local info=utils.file_info(path)
+        if not info or not info.is_file then item.cover=false return end
+        item.cover=mp.command_native({"normalize-path",path})
+    end
+    return preview(id,nil,x,y,100,56,item.cover)
+end
+local function storeFrame(key,path,w,h)
+    local file=utils.file_info(path)
+    if not file or file.size~=w*h*4 then os.remove(path) return false end
     local count,oldest=0,nil
     for k,t in pairs(thumbs.cache) do
         count=count+1
@@ -199,32 +272,110 @@ local function decode(key)
         removeThumb(thumbs.cache[oldest])
         thumbs.cache[oldest]=nil
     end
-    thumbs.serial=thumbs.serial+1
-    local path=utils.join_path(tmp,fmt("tethys-%d-%d-%d.bgra",utils.getpid(),floor(now*1000),thumbs.serial))
+    roundTile(path,w,h)
+    thumbs.cache[key]={path=path,w=w,h=h,used=clock()}
+    s.refresh=0
+    return true
+end
+local function previewSize()
     local w=round(clamp(opts.thumbnailSize,100,640))
-    local h=round(w/clamp(num("video-out-params/aspect",16/9),.55,3))
+    return w,round(w/clamp(num("video-out-params/aspect",16/9),.55,3))
+end
+local function decoderArgs()
+    return {decoder,"--no-config","--no-load-scripts","--no-ytdl","--no-terminal","--no-osc",
+        "--no-audio","--no-sub","--sub-auto=no","--audio-file-auto=no","--vd-lavc-threads=2",
+        "--network-timeout=5"}
+end
+local function startWorker()
+    if thumbs.worker or thumbs.cold or not script or not s.source or s.source:find("://",1,true) then return end
+    local w,h=previewSize()
+    local id=ticket()
+    local worker={base=tempBase(id),w=w,h=h,last=now}
+    thumbs.worker=worker
+    local args=decoderArgs()
+    for _,v in ipairs({"--vo=null","--pause","--keep-open=yes","--script="..script,
+        "--script-opts=tethysworker="..id,"--vf=scale="..w..":"..h..",format=bgra","--",s.source}) do
+        args[#args+1]=v
+    end
+    worker.job=mp.command_native_async({name="subprocess",args=args,playback_only=true},function()
+        for _,ext in ipairs({".req",".part",".ready"}) do os.remove(worker.base..ext) end
+        if thumbs.worker==worker then
+            thumbs.worker=nil
+            thumbs.cold=true
+            mp.msg.verbose("Preview worker exited. Using single-frame decoder.")
+        end
+    end)
+end
+local function pollWorker()
+    local worker=thumbs.worker
+    if not worker then return end
+    if not worker.key then
+        if now-worker.last>10 then stopWorker() end
+        return
+    end
+    local ready=worker.base..".ready"
+    if utils.file_info(ready) then
+        local path=tempBase(ticket())..".bgra"
+        if os.rename(ready,path) and storeFrame(worker.key,path,worker.w,worker.h) then
+            worker.key,worker.last=nil,now
+            return
+        end
+    elseif now-worker.last<3 then return end
+    -- A slow or incompatible worker must not block future requests.
+    thumbs.cold=true
+    stopWorker()
+end
+local function requestFrame(key)
+    local worker=thumbs.worker
+    if worker.key then return end
+    local req=io.open(worker.base..".req","w")
+    if req then
+        req:write(tostring(key),"\n")
+        req:close()
+        worker.key,worker.last=key,now
+    else
+        thumbs.cold=true
+        stopWorker()
+    end
+end
+-- One-shot decodes are used for other playlist files, direct HTTP(S) URLs
+-- and builds without screenshot-raw support. Failure is isolated per key.
+local function decode(key)
+    local cover=type(key)=="string"
+    local path=tempBase(ticket())..".bgra"
+    local w,h=previewSize()
+    if cover then w,h=160,90 end
     local cache=thumbs.cache
-    local args={decoder,"--no-config","--no-load-scripts","--no-ytdl","--no-terminal",
-        "--no-audio","--no-sub","--frames=1","--hr-seek=yes","--start="..key,
-        "--vf=scale="..w..":"..h..",format=bgra","--of=rawvideo","--ovc=rawvideo",
-        "--network-timeout=5","--o="..path,"--",s.source}
-    thumbs.job=mp.command_native_async({name="subprocess",args=args,playback_only=true},
-        function(ok,res)
-            thumbs.job=nil
-            local file=utils.file_info(path)
-            if cache==thumbs.cache and ok and res.status==0 and file and file.size==w*h*4 then
-                roundTile(path,w,h)
-                cache[key]={path=path,w=w,h=h,used=clock()}
-            else
-                os.remove(path)
-                if cache==thumbs.cache then
-                    thumbs.failed=true
-                    mp.msg.warn("Cannot decode previews for this video. Showing timestamps.")
-                end
-            end
-        end)
+    local args=decoderArgs()
+    local filter=cover and "lavfi=[scale=160:90:force_original_aspect_ratio=increase,crop=160:90,format=bgra]"
+        or "scale="..w..":"..h..",format=bgra"
+    for _,v in ipairs({"--frames=1",cover and "--hr-seek=no" or "--hr-seek=yes",
+        "--start="..(cover and "10%" or key),"--vf="..filter,"--of=rawvideo","--ovc=rawvideo",
+        "--o="..path,"--",cover and key or s.source}) do args[#args+1]=v end
+    local job={key=key}
+    thumbs.job=job
+    job.id=mp.command_native_async({name="subprocess",args=args,playback_only=true},function(ok,res)
+        if thumbs.job==job then thumbs.job=nil end
+        if cache~=thumbs.cache or job.cancelled then os.remove(path) return end
+        if not ok or res.status~=0 or not storeFrame(key,path,w,h) then
+            os.remove(path)
+            thumbs.failed[key]=true
+            mp.msg.verbose("No preview for "..tostring(key))
+        end
+    end)
 end
 local function syncThumbs()
+    local job=thumbs.job
+    if job and not job.cancelled then
+        local needed=false
+        for _,req in pairs(thumbs.wanted) do
+            if req.target==job.key then needed=true break end
+        end
+        if not needed and type(job.key)=="string" then
+            job.cancelled=true
+            mp.abort_async_command(job.id)
+        end
+    end
     for id in pairs(thumbs.active) do
         if not thumbs.wanted[id] or not thumbs.cache[thumbs.wanted[id].key] then
             cmd("overlay-remove",id)
@@ -243,7 +394,11 @@ local function syncThumbs()
                     thumbs.active[id]=req
                 end
             end
-            if not thumbs.job and not thumbs.cache[req.target] then decode(req.target) end
+            if not thumbs.cache[req.target] and not thumbs.failed[req.target] then
+                if type(req.target)=="number" then startWorker() end
+                if type(req.target)=="number" and thumbs.worker then requestFrame(req.target)
+                elseif not thumbs.job then decode(req.target) end
+            end
         end
     end
 end
@@ -292,8 +447,25 @@ local function skip(delta)
     s.skip={amount=n+delta,at=t}
     cmd("seek",delta,"relative+exact")
 end
+local function volumeLimit()
+    return min(s.previousMax and 200 or 100,num("volume-max",100))
+end
+local function boost()
+    if s.previousMax then
+        local cap=s.previousMax
+        if num("volume",0)>min(100,cap) then set("volume",min(100,cap)) end
+        set("volume-max",cap)
+        s.previousMax=nil
+        flash("Volume boost off")
+    else
+        local cap=num("volume-max",100)
+        if not set("volume-max",200) then return flash("Volume boost unavailable") end
+        s.previousMax=cap
+        flash("Volume unlocked up to 200%")
+    end
+end
 local function volume(v)
-    v=round(clamp(v,0,min(100,num("volume-max",100))))
+    v=round(clamp(v,0,volumeLimit()))
     set("volume",v)
     set("mute",false)
     flash(v.."%",v==0 and "muted" or "volume")
@@ -314,9 +486,11 @@ local function captions()
     flash(active and "Captions off" or "Captions on","cc")
 end
 local function speed(v)
-    set("speed",clamp(v,.25,3))
-    flash(fmt("%g×",num("speed",1)),"speed")
+    local target=clamp(round(v*20)/20,.25,3)
+    if num("speed")~=target then set("speed",target) end
+    if s.menu~="speed" then flash(fmt("%g×",num("speed",1)),"speed") end
 end
+local function stepSpeed(dir) speed(num("speed",1)+dir*.05) end
 local function pip()
     if s.pip then
         local p=s.pip
@@ -395,7 +569,8 @@ end
 local function togglePanel(name) if s.panel==name then panel(nil) else panel(name) end end
 local function toggleMenu(name) if s.menu==name then menu(nil) else menu(name) end end
 local function nav(dir)
-    if s.menu and s.rows then
+    if s.menu=="speed" then stepSpeed(-dir)
+    elseif s.menu and s.rows then
         local count=#s.rows
         s.focus=((s.focus or (dir>0 and 0 or 1))+dir-1)%max(1,count)+1
         s.page=clamp(s.page,s.focus-s.visibleRows,s.focus-1)
@@ -404,7 +579,8 @@ local function nav(dir)
     else adjustVolume(-dir) end
 end
 local function activate()
-    if s.menu and s.rows then
+    if s.menu=="speed" then menu("settings")
+    elseif s.menu and s.rows then
         local row=s.rows[s.focus or (s.page+1)]
         if row then row.fn() end
     else set("fullscreen",not native("fullscreen")) end
@@ -468,7 +644,9 @@ action("shot","Save screenshot",{"s"},screenshot)
 action("quit","Quit player",{"q"},function() cmd("quit") end)
 action("escape","Close / exit fullscreen",{"ESC"},dismiss)
 action("enter","Select / toggle fullscreen",{"ENTER"},activate)
-action("prev","Previous video",{"P"},function() cmd("playlist-prev","weak") end)
+action("prev","Previous video",{"P"},function()
+    if num("playlist-pos",0)>0 then cmd("playlist-prev","weak") else seek(0) end
+end)
 action("next","Next video",{"N"},function() cmd("playlist-next","weak") end)
 action("prior","Previous chapter",{"Ctrl+LEFT"},function() jumpChapter(-1) end,true)
 action("following","Next chapter",{"Ctrl+RIGHT"},function() jumpChapter(1) end,true)
@@ -511,6 +689,7 @@ local function readBindings()
         {key="Drag upward",desc="Precise seeking on the timeline",group=1},
         {key="Mouse wheel",desc="Volume / seek on timeline",group=1},
     },{}
+    local preferred={}
     for key,b in pairs(active) do
         local command=b.cmd:gsub("^nonscalable ","")
         local id=s.keys[command] or aliases[command]
@@ -519,7 +698,10 @@ local function readBindings()
             local name=keyName(key)
             if id and not key:find("MBTN") then
                 local hint=s.hints[id]
-                if not hint or #name<#hint or (id=="play" and key=="k") then s.hints[id]=name end
+                -- Prefer the controller's keyboard binding over media keys
+                -- such as NEXT, even when the latter has a shorter name.
+                local rank=(s.keys[command] and 0 or 100)+#name
+                if rank<(preferred[id] or math.huge) then s.hints[id],preferred[id]=name,rank end
             end
             local desc=s.actions[id] and s.actions[id].name or b.comment or b.cmd
             s.help[#s.help+1]={key=name,desc=desc,group=id and 1 or 2}
@@ -554,9 +736,13 @@ local function filterEnabled(name)
     for _,f in ipairs(native("af",{})) do if f.label==name then return true end end
     return false
 end
-local function toggleFilter(name,filter)
-    if filterEnabled(name) then cmd("af","remove","@"..name)
-    else cmd("af","add","@"..name..":lavfi=["..filter.."]") end
+local function stableVolume()
+    local on=filterEnabled("tethys_norm")
+    if on then cmd("af","remove","@tethys_norm")
+    elseif not num("aid") then return flash("Select an audio track first")
+    else cmd("af","add","@tethys_norm:lavfi=[dynaudnorm=f=150:g=9]") end
+    if on==filterEnabled("tethys_norm") then return flash("Stable volume unavailable") end
+    flash(on and "Stable volume off" or "Stable volume on")
 end
 local function trackName(t)
     return t.title or t.lang or (t["demux-h"] and t["demux-h"].."p") or t.codec or "Track "..t.id
@@ -596,8 +782,8 @@ local function menuRows()
                 current[t.type]=trackName(t)
             end
         end
-        add("Stable volume","sound",function() toggleFilter("tethys_norm","dynaudnorm=f=150:g=9") end,nil,filterEnabled("tethys_norm"))
-        add("Voice boost","volume",function() toggleFilter("tethys_voice","equalizer=f=2200:t=q:w=0.9:g=5") end,nil,filterEnabled("tethys_voice"))
+        add("Stable volume","sound",stableVolume,nil,filterEnabled("tethys_norm"))
+        add("Volume boost","volume",boost,nil,s.previousMax~=nil)
         add("Miniplayer","pip",run("pip"),"pip",s.pip~=nil)
         go("Audio track","speaker","audio",current.audio)
         go("Subtitles/CC","cc","sub",current.sub,"cc")
@@ -605,10 +791,6 @@ local function menuRows()
         local v=num("speed",1)
         go("Playback speed","speed","speed",v==1 and "Normal" or fmt("%g×",v),"speed")
         go("Quality","screen","video",current.video)
-    elseif m=="speed" then
-        for _,v in ipairs({.25,.5,.75,1,1.25,1.5,1.75,2,2.5,3}) do
-            choice(v==1 and "Normal" or fmt("%g×",v),num("speed")==v,function() speed(v) end)
-        end
     elseif m=="sleep" then
         for _,v in ipairs({0,10,15,20,30,45,60}) do
             choice(v==0 and "Off" or v.." minutes",v==(s.minutes or 0),function()
@@ -632,8 +814,59 @@ local function menuRows()
     end
     return rows
 end
-local headings={speed="Playback speed",audio="Audio track",sub="Subtitles/CC",sleep="Sleep timer",video="Video quality"}
+-- Give slow motion a little more travel. Both mappings meet at 1x.
+local normal=3/7
+local function speedFraction(v)
+    return v<=1 and (v-.25)/.75*normal or normal+(v-1)/2*(1-normal)
+end
+local function sliderSpeed(f)
+    return f<=normal and .25+.75*f/normal or 1+2*(f-normal)/(1-normal)
+end
+local function drawSpeedMenu()
+    local w,h=min(330,W-24),min(250,H-76)
+    local x=W-w-12
+    opacity=clamp((now-s.opened)*8,0,1)
+    local y=H-62-h+8*(1-opacity)
+    local unit=h/250
+    local v=num("speed",1)
+    region("menu",x,y,w,h)
+    box(x,y,w,h,12,black,.65)
+    if region("back",x,y,w,56*unit,function() menu("settings") end,"Back") then
+        box(x+3,y+3,w-6,56*unit-6,10,white,.1)
+    end
+    icon("back",x+24,y+28*unit,15)
+    label(x+48,y+28*unit,"Playback speed",13,4,true)
+    box(x,y+56*unit,w,1,0,white,.18)
+    label(x+w/2,y+92*unit,fmt("%.2fx",v),min(18,26*unit),5,true)
+    local cy=y+142*unit
+    for _,direction in ipairs({-1,1}) do
+        local cx=x+(direction<0 and 32 or w-32)
+        local r=min(16,22*unit)
+        local over=region("rowStep"..direction,cx-20,cy-r,40,2*r,function() stepSpeed(direction) end)
+        dot(cx,cy,r,white,over and .27 or .12)
+        box(cx-5,cy-1.2,10,2.4,1,white)
+        if direction>0 then box(cx-1.2,cy-5,2.4,10,1,white) end
+    end
+    local start,width=x+64,w-128
+    local amount=width*clamp(speedFraction(v),0,1)
+    local over=region("rowSpeed",start-10,cy-16,width+20,32)
+    box(start,cy-2,width,4,2,white,.42)
+    box(start,cy-2,amount,4,2,white)
+    dot(start+amount,cy,(over or s.drag and s.drag.id=="rowSpeed") and 9 or 8,white)
+    local pw=(w-64)/5
+    for i,preset in ipairs({1,1.25,1.5,2,3}) do
+        local left=x+16+(i-1)*(pw+8)
+        local top=y+183*unit
+        local hover=region("rowPreset"..i,left,top,pw,32*unit,function() speed(preset) end)
+        box(left,top,pw,32*unit,16,white,hover and .3 or v==preset and .21 or .11)
+        label(left+pw/2,top+16*unit,fmt(preset==1.25 and "%.2f" or "%.1f",preset),12,5,true)
+        if i==1 then label(left+pw/2,y+226*unit,"Normal",10,5,true,white,.74) end
+    end
+    opacity=1
+end
+local headings={audio="Audio track",sub="Subtitles/CC",sleep="Sleep timer",video="Video quality"}
 local function drawMenu()
+    if s.menu=="speed" then return drawSpeedMenu() end
     local context=s.menu=="context"
     local heading=headings[s.menu]
     local rows=menuRows()
@@ -643,13 +876,13 @@ local function drawMenu()
     local w=min(W-24,context and 324 or 306)
     local h=count*rh+top+8
     local x=clamp(s.menuX or W-12-w,12,W-w-12)
-    local y=clamp(s.menuY or H-63-h,8,H-h-68)
+    local y=clamp(s.menuY or H-62-h,8,H-h-62)
     s.rows,s.visibleRows=rows,count
     s.page=clamp(s.page,0,#rows-count)
     opacity=clamp((now-s.opened)*8,0,1)
     y=y+8*(1-opacity)
     region("menu",x,y,w,h)
-    box(x,y,w,h,13,"111111",.84)
+    box(x,y,w,h,13,black,.65)
     if heading then
         if region("back",x,y,w,48,function() menu("settings") end,"Back") then box(x+3,y+3,w-6,42,10,white,.12) end
         icon("back",x+23,y+24,15)
@@ -697,7 +930,7 @@ local function drawStats()
     local visible=keys and min(#rows,max(1,floor((H-110)/rh))) or #rows
     local h=visible*rh+49
     region("statsbox",10,10,w,h)
-    box(10,10,w,h,6,"101010",.84)
+    box(10,10,w,h,6,"101010",.77)
     for i,v in ipairs({{"stats","Stats for nerds"},{"keys","Keyboard shortcuts  ?"}}) do
         local x=i==1 and 18 or 140
         local len=i==1 and 116 or 160
@@ -753,7 +986,8 @@ local function drawPanel()
     local transcript=s.panel=="transcript"
     local chapters=s.panel=="chapters"
     local header=playlist and 63 or 107
-    local rh=chapters and 72 or 48
+    local covers=playlist and opts.thumbnails
+    local rh=(chapters or covers) and 72 or 48
     local h=H-32
     region("dock",x,y,w,h)
     box(x,y,w,h,14,"222222",.99)
@@ -781,7 +1015,13 @@ local function drawPanel()
     local visible=min(19,max(1,floor((h-header-4)/rh)))
     s.offset=clamp(s.offset,0,count-visible)
     local current=chapterAt(s.time)
-    if count==0 then label(x+w/2,y+header+32,transcript and "No text captions loaded" or "No chapters available",14) end
+    if count==0 then
+        label(x+w/2,y+header+32,transcript and "No text captions loaded" or "No chapters available",14,5,true)
+        if transcript then
+            label(x+w/2,y+header+58,"Select a text track in Subtitles/CC",13,5,false,white,.78)
+            label(x+w/2,y+header+76,"or drop an SRT file onto mpv.",13,5,false,white,.78)
+        end
+    end
     for i=1,min(visible,count) do
         local j=i+s.offset
         local item=list[j]
@@ -808,7 +1048,24 @@ local function drawPanel()
             if playlist then cmd("playlist-play-index",j-1) else seek(time) end
         end)
         if active or over then box(x,cy-rh/2,w-11,rh,0,white,over and .15 or .1) end
-        if chapters then
+        if covers then
+            local left=x+33
+            label(x+16,cy,sub,11,5,true,active and "FFB34C" or white,.85)
+            box(left,cy-28,100,56,6,"141414")
+            if s.dock<1 or not playlistPreview(40+i,item,left,cy-28) then
+                icon("play",left+50,cy,16,white,.5)
+            end
+            local size=13
+            local name=clean(text)
+            local first=fit(name,size,w-160)
+            local ty=cy-(active and 9 or 0)
+            if first~=name then
+                local split=first:sub(1,-4):match("^.*%s()") or #first-2
+                label(x+145,ty-8,name:sub(1,split-1),size,4,true)
+                label(x+145,ty+8,fit(name:sub(split),size,w-160),size,4,true)
+            else label(x+145,ty,first,size,4,true) end
+            if active then label(x+145,cy+18,"Now playing",11,4,true,"FFB34C") end
+        elseif chapters then
             box(x+16,cy-28,100,56,6,"141414")
             if s.dock<1 or not preview(40+i,time,x+16,cy-28,100,56) then icon("play",x+66,cy,16,white,.5) end
             label(x+130,cy-13,fit(text,13,w-145),13,4,true)
@@ -845,6 +1102,7 @@ local function button(id,ico,x,y,size,tip,fn,actionId)
     elseif ico=="auto" then switch(x,y,get("keep-open")~="always",true)
     else icon(ico,x,y,d) end
 end
+local pillOpacity=.3
 local function drawControls()
     local y=H-28
     local fs=native("fullscreen")
@@ -863,35 +1121,42 @@ local function drawControls()
 
     local playing=not native("pause")
     local ended=native("eof-reached")
-    dot(32,y,20,black,.39)
+    dot(32,y,20,black,pillOpacity)
     button("play",ended and "replay" or playing and "pause" or "play",32,y,40,ended and "Replay" or playing and "Pause" or "Play")
-    local nextButton=#s.playlist>1 and W>645
     local x=84
-    if nextButton then
-        dot(x,y,20,black,.39)
-        button("next","next",x,y,40,"Next video")
-        x=x+48
+    if #s.playlist>1 and W>=545 then
+        box(60,y-20,104,40,20,black,pillOpacity)
+        button("prev","prev",88,y,40,num("playlist-pos",0)==0 and "Restart video" or "Previous video")
+        button("next","next",136,y,40,"Next video")
+        x=196
     end
     s.volLeft=x-20
     local ext=72*s.vol
     local muted=native("mute")
-    local value=muted and 0 or clamp(num("volume",0)/100,0,1)
-    box(x-20,y-20,40+ext,40,20,black,.4)
+    local level=muted and 0 or num("volume",0)
+    local value=clamp(level/volumeLimit(),0,1)
+    box(x-20,y-20,40+ext,40,20,black,pillOpacity)
     button("mute",value==0 and "muted" or "volume",x,y,40,muted and "Unmute" or "Mute")
     s.slider=x+20
     if ext>2 then
         local length=ext*2/3
         box(s.slider,y-1,length,2,1,white,.4)
         box(s.slider,y-1,length*value,2,1,white)
+        if s.previousMax then
+            box(s.slider+length/2,y-1,length*(value-.5),2,1,red)
+            box(s.slider+length/2-1,y-3,2,6,1,white)
+        end
         dot(s.slider+length*value,y,6*s.vol,white)
-        region("volume",s.slider,y-20,ext,40,nil,round(value*100).."%","volume")
+        region("volume",s.slider,y-20,ext,40,nil,round(level).."%","volume")
     end
     local right={"full","settings"}
     if W>420 then right[3]="cc" end
     if W>565 then right[#right+1]="auto" end
     if not fs and W>=835 then right[#right+1]="theater" end
-    local left=W-8-48*#right
-    box(left,y-20,W-left-12,40,20,black,.38)
+    -- Keep 28 units at both ends, including when the 38-wide toggle is first.
+    local first=W-40-48*(#right-1)
+    local left=first-28
+    box(left,y-20,W-left-12,40,20,black,pillOpacity)
     for i,id in ipairs(right) do
         local cx=W-40-(i-1)*48
         local ico=({full=fs and "exit" or "full",settings="gear",theater="screen"})[id] or id
@@ -906,7 +1171,7 @@ local function drawControls()
     tw=tw+30
     if x+tw>left-8 then tc=timecode(s.time) tw=78 end
     if x+tw<=left-8 then
-        box(x,y-20,tw,40,20,black,.39)
+        box(x,y-20,tw,40,20,black,pillOpacity)
         label(x+tw/2,y,tc,14,5,true)
         region("time",x,y-20,tw,40,function() s.remaining=not s.remaining end,"Toggle remaining time")
         x=x+tw+8
@@ -915,7 +1180,7 @@ local function drawControls()
     local i,c=chapterAt(s.time)
     if #s.chapters>0 and left-x>87 then
         local text,len=fit(c and title(c,i) or "Chapters",13,min(215,left-x-55))
-        box(x,y-20,len+47,40,20,black,.39)
+        box(x,y-20,len+47,40,20,black,pillOpacity)
         label(x+16,y,text,13,4,true)
         icon("right",x+len+31,y,13)
         region("chapters",x,y-20,len+47,40,run("chapters"),"Chapters","chapters")
@@ -930,7 +1195,7 @@ local function drawControls()
             {"share","share","Copy link or path"},{"chapters","list","In this video"},{"pip","pip",s.pip and "Exit miniplayer" or "Miniplayer"},{"context","more","More options"}}
         local cx=W-40
         local n=opts.showPictureInPictureButton and #tools or #tools-1
-        box(W-12-(n*48-4),H-120,n*48-4,40,20,black,.3)
+        box(W-12-(n*48+8),H-120,n*48+8,40,20,black,pillOpacity)
         for j=#tools,1,-1 do
             local t=tools[j]
             if t[1]~="pip" or opts.showPictureInPictureButton then
@@ -948,12 +1213,30 @@ local function drawTooltip()
     local text,w=fit(hot.tip,13,W-106)
     local _,kw=fit(key,12)
     kw=key and kw+12 or 0
+    if opts.thumbnails and not s.menu and (hot.id=="prev" or hot.id=="next") then
+        local j=num("playlist-pos",0)+(hot.id=="next" and 2 or 0)
+        local item=s.playlist[j]
+        if item and item.filename then
+            local left=clamp(hot.x-42,12,W-318)
+            local top=H-151
+            box(left,top,306,72,10,black,.73)
+            if not playlistPreview(40,item,left+8,top+8) then icon("play",left+58,top+36,18,white,.6) end
+            label(left+120,top+22,text,13,4,true)
+            if key then label(left+294,top+22,key,12,6,false,white,.8) end
+            local name=item.title or select(2,utils.split_path(item.filename))
+            label(left+120,top+47,fit(name,13,178),13,4)
+            return
+        end
+    end
     local width=w+kw+20
     local x=clamp(hot.x+hot.w/2-width/2,6,W-width-6)
     local y=hot.y<45 and hot.y+hot.h+20 or hot.y-21
-    if hot.y>=H-49 then y=H-83 end
+    if hot.y>=H-49 then
+        y=H-83
+        if H>=325 and x+width>W-356 and not s.menu then y=H-141 end
+    end
     if s.menu and key then y=clamp(y,20,H-20) end
-    box(x,y-14,width,28,7,"101010",.82)
+    box(x,y-14,width,28,7,black,.62)
     label(x+8,y,text,13,4,true)
     if key then
         box(x+width-kw-6,y-9,kw,18,4,white,.34)
@@ -978,7 +1261,7 @@ local function drawPreview(t)
     box(cx-len/2-15,y-16,len+30,32,16,black,.67)
     label(cx,y,str,13,5,true)
     local top=y-h-25
-    if h>35 and s.source and opts.thumbnails and not thumbs.failed then
+    if h>35 and s.source and opts.thumbnails and not thumbs.failed[frameKey(t)] then
         local ready=preview(40,t,x-w/2,top,w,h)
         if ready then
             box(x-w/2-1.5,top-1.5,w+3,h+3,min(w,h)*.06+1.5,white)
@@ -1066,7 +1349,9 @@ local function pointer()
 end
 local function dragMove(r)
     if r.id=="volume" then
-        volume(100*(X-s.slider)/48)
+        volume(volumeLimit()*(X-s.slider)/48)
+    elseif r.id=="rowSpeed" then
+        speed(sliderSpeed(clamp((X-r.x-10)/(r.w-20),0,1)))
     elseif r.id=="seek" then
         local fine=Y<H-108
         if fine~=r.fine then r.fine,r.anchor,r.anchorTime=fine,X,r.t end
@@ -1090,7 +1375,7 @@ local function move()
 end
 local function leave()
     s.mx,s.my=-100,-100
-    s.last=0
+    if not native("pause") then s.last=0 end
 end
 local function cancelClick()
     if s.click then s.click:kill() s.click=nil end
@@ -1141,7 +1426,8 @@ local function wheel(dir)
     if not W then return end
     local r=pointer()
     wake()
-    if s.menu then
+    if s.menu=="speed" then stepSpeed(dir)
+    elseif s.menu then
         s.focus=nil
         s.page=max(0,s.page-dir)
     elseif s.stats=="keys" and inside(10,10,min(W-20,560),H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
@@ -1194,7 +1480,6 @@ local function render()
     scale=min(w/355,h/213,clamp(min(w/1280,h/720),.84,3.5)*clamp(opts.scale,.5,2))
     W,H=round(w/scale),round(h/scale)
     X,Y=s.mx/scale,s.my/scale
-    events,hits,hot,thumbs.wanted={},{},nil,{}
     s.duration=num("duration",0)
     s.time=num("time-pos",0)
     local drag=s.drag and s.drag.id
@@ -1204,12 +1489,21 @@ local function render()
     end
     if s.fast or (s.drag and s.drag.fast) then flash("2×","next") end
     local lower=Y>H-127 and X>=0 and X<=W
-    local visible=not s.panel and (s.menu or drag or lower or (Y>=0 and Y<54) or native("pause") or now-s.last<opts.hideDelay)
+    pollWorker()
+    -- Warm a local decoder once as the pointer approaches the timeline.
+    if opts.thumbnails and s.source and not s.panel and not s.menu and lower and not s.wasLower then
+        startWorker()
+    end
+    s.wasLower=lower
+    local paused=native("pause")
+    local visible=not s.panel and (s.menu or drag or now-s.last<(paused and opts.pauseHideDelay or opts.hideDelay)
+        or (not paused and (lower or (Y>=0 and Y<54))))
     -- Once steady, a paused or hidden UI needs no per-frame rebuilding.
     local idle=(not visible and s.fade==0) or (s.fade==1 and visible and native("pause"))
     if idle and not drag and not s.menu and not s.stats and not s.panel and not s.flash
-        and not s.skip and not s.margin and not thumbs.job and now-s.last>.55
+        and not s.skip and not s.margin and not thumbs.job and not (thumbs.worker and thumbs.worker.key) and now-s.last>.55
         and now<(s.refresh or 0) and W==overlay.res_x and H==overlay.res_y then return end
+    events,hits,hot,thumbs.wanted={},{},nil,{}
     s.refresh=now+.12
     s.fade=animate(s.fade,visible,dt,.18)
     liftCaptions(s.fade>.4 and not s.panel)
@@ -1227,8 +1521,8 @@ local function render()
     if s.fade>0 and not s.panel then
         opacity=s.fade
         for i=0,15 do
-            box(0,H-(i+1)*9,W,9,0,black,.33*(1-i/16)^2)
-            box(0,i*6,W,6,0,black,.29*(1-i/16)^2)
+            box(0,H-(i+1)*9,W,9,0,black,.10*(1-i/16)^2)
+            box(0,i*6,W,6,0,black,.08*(1-i/16)^2)
         end
         drawControls()
         if now>=(s.readCache or 0) then
@@ -1263,6 +1557,7 @@ local function cleanup()
     if s.margin then setMargin(0) s.margin=nil end
     s.loaded,s.menu,s.panel,s.loop,s.skip,s.flash,s.lines,s.source=nil,nil,nil,nil,nil,nil,nil,nil
     s.ranges,s.readCache={},0
+    s.wasLower=nil
     overlay:remove()
     overlay.data=""
     hits={}
@@ -1281,9 +1576,11 @@ mp.register_event("file-loaded",function()
 end)
 mp.register_event("end-file",cleanup)
 mp.register_event("shutdown",function()
+    if s.previousMax then set("volume-max",s.previousMax) end
     if builtinDrag then set("input-builtin-dragging",true) end
     cleanup()
 end)
+mp.observe_property("pause","bool",wake)
 mp.observe_property("chapter-list","native",function(_,v) s.chapters=v or {} end)
 mp.observe_property("playlist","native",function(_,v) s.playlist=v or {} end)
 mp.observe_property("track-list","native",function(_,v) s.tracks=v or {} end)
