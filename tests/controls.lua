@@ -1,0 +1,85 @@
+-- Run against an isolated, paused test clip as described in README.md.
+-- Exercise mpv's real input dispatcher, rather than calling OSC internals.
+local failures=0
+local function expect(prop,value,tolerance)
+    local actual=mp.get_property_native(prop)
+    if actual==value or (tolerance and type(actual)=="number" and math.abs(actual-value)<tolerance) then
+        print("PASS",prop,actual)
+    else
+        failures=failures+1
+        mp.msg.error("FAIL",prop,"expected",value,"got",actual)
+    end
+end
+local function key(k) mp.commandv("keypress",k) end
+local function move(x,y) mp.commandv("mouse",x,y) end
+local function down() mp.commandv("keydown","MBTN_LEFT") end
+local function up() mp.commandv("keyup","MBTN_LEFT") end
+local function click() key("MBTN_LEFT") end
+local tasks={
+    function()
+        local w,h=mp.get_osd_size()
+        assert(w==1280 and h==720,"test requires 1280x720 client area")
+        mp.set_property_native("chapter-list",{{time=0,title="Intro"},{time=12,title="Chapter two"}})
+        key("RIGHT")
+    end,
+    function() expect("time-pos",5,.25) key("l") end,
+    function() expect("time-pos",15,.25) key("j") end,
+    function() expect("time-pos",5,.25) key("Ctrl+RIGHT") end,
+    function() expect("time-pos",12,.25) key("5") end,
+    function() expect("time-pos",mp.get_property_number("duration")/2,.25) key("m") end,
+    function() expect("mute",true) key("DOWN") end,
+    function() expect("volume",55,.5) expect("mute",false) move(84,692) end,
+    function() move(116,692) end,
+    function() down() end,
+    function() expect("volume",25,1) move(140,692) end,
+    function() up() end,
+    function() expect("volume",75,1) key("WHEEL_UP") end,
+    function() expect("volume",80,1) move(326,661) end,
+    function() down() end,
+    function() move(640,661) end,
+    function() move(640,490) end,
+    function() move(954,490) end,
+    function() up() end,
+    function()
+        expect("time-pos",mp.get_property_number("duration")*.525,.25)
+        expect("pause",true)
+        move(1192,692)
+    end,
+    function() click() end,
+    function() move(1100,577) end,
+    function() click() end,
+    function() move(1100,393) end,
+    function() click() end,
+    function() expect("speed",1.25,.01) key("ESC") key("r") end,
+    function() expect("loop-file","inf") key("r") key("a") end,
+    function() expect("keep-open","always") key("a") key("h") end,
+    function() expect("video-margin-ratio-right",344/1280,.01) key("ESC") end,
+    function() expect("video-margin-ratio-right",0,.01) key("i") end,
+    function() expect("ontop",true) print("Mini",mp.get_osd_size()) key("i") end,
+    function() expect("ontop",false) print("Window",mp.get_osd_size()) key("k") end,
+    function() expect("pause",false) key("SPACE") end,
+    function() expect("pause",true) key("?") end,
+    function() key("ESC") key("I") end,
+    function() key("ESC") move(500,320) end,
+    function() click() end,
+    function() end,
+    function() expect("pause",false) mp.commandv("keydown","SPACE") end,
+    function() end,
+    function() expect("speed",2,.01) mp.commandv("keyup","SPACE") end,
+    function() expect("speed",1.25,.01) expect("pause",false) end,
+}
+mp.register_event("file-loaded",function()
+    local i=0
+    local function step()
+        i=i+1
+        if tasks[i] then
+            tasks[i]()
+            mp.add_timeout(.35,step)
+        else
+            print("Failures:",failures)
+            mp.commandv("quit",failures)
+        end
+    end
+    mp.add_timeout(.6,step)
+end)
+mp.add_timeout(30,function() mp.commandv("quit",99) end)

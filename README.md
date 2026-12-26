@@ -1,46 +1,38 @@
-# mpv-osc-tethys
+# Tethys for mpv · YouTube-style controls
 
-This theme replaces [the built in `osc.lua`](https://github.com/mpv-player/mpv/blob/master/player/lua/osc.lua) shipped with [mpv](https://github.com/mpv-player/mpv).
+A YouTube-style desktop player built as a single mpv Lua script. Move the pointer to reveal the controls. Hover a button for its name and shortcut. Press **?** for keyboard shortcuts or **Shift+I** for live playback statistics.
 
-![](https://i.imgur.com/cYqWlw5.png)
+**[Download osc_tethys.lua](https://raw.githubusercontent.com/Camren584/mpv-osc-tethys/master/osc_tethys.lua)** · [Installation guide](#install) · [Shortcuts](#playback) · [Configuration](#options)
 
-Local files can show thumbnail previews (using a patched version of [mpv_thumbnail_script](https://github.com/TheAMM/mpv_thumbnail_script)).
+![Fullscreen player with the expanded volume slider and M shortcut](docs/player.jpg)
 
-![](https://i.imgur.com/FegXl3W.png)
-
-Picture-In-Picture button to position in the corner, on top of other windows, and on all virtual desktops.
-
-![](https://i.imgur.com/Ynlog81.png)
+[Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
 
 ## Install
 
-(1) Copy `osc_tethys.lua`, `mpv_thumbnail_script_server.lua` and mpv's `autoload.lua` to
+You need a recent [mpv](https://mpv.io/installation/) build with Lua and ASS overlays. For thumbnail previews, use a build with encoding support. This version was tested on Windows with mpv 0.42.0-303-gaf4a2cd74.
 
-* Windows: `%APPDATA%\mpv\scripts\` (`C:\Users\USER\AppData\Roaming\mpv\scripts\`)
-  1. Type `%APPDATA%` in the File Explorer address bar and hit enter.  
-    You should be in `C:\Users\USER\AppData\Roaming\` where `USER` is your username.
-  2. Create the `C:\Users\USER\AppData\Roaming\mpv\scripts\` folder if it doesn't exist.
-  3. View the following scripts and Save Page As (`Ctrl+S`). Save the files in the `...\scripts\` directory.
-      * https://raw.githubusercontent.com/Zren/mpv-osc-tethys/master/osc_tethys.lua
-      * https://raw.githubusercontent.com/Zren/mpv-osc-tethys/master/mpv_thumbnail_script_server.lua
-      * https://raw.githubusercontent.com/mpv-player/mpv/master/TOOLS/lua/autoload.lua
-  4. You should now have `C:\Users\USER\AppData\Roaming\mpv\scripts\osc_tethys.lua`
-* Linux: `~/.config/mpv/scripts/`
+### 1. Find the configuration folder
 
-  ```sh
-  mkdir -p ~/.config/mpv/scripts/
-  cd ~/.config/mpv/scripts/
-  wget https://raw.githubusercontent.com/Zren/mpv-osc-tethys/master/osc_tethys.lua
-  wget https://raw.githubusercontent.com/Zren/mpv-osc-tethys/master/mpv_thumbnail_script_server.lua
-  wget https://raw.githubusercontent.com/mpv-player/mpv/master/TOOLS/lua/autoload.lua
-  ```
+Close mpv. Use the folder for your installation below. Create the folder and its `scripts` subfolder if necessary. On Windows, paste the path into the File Explorer address bar.
 
-(2) Edit `~/.config/mpv/mpv.conf` (`%APPDATA%\mpv\mpv.conf` on Windows) to disable the default `osc.lua` and improve the window.
+| Installation | Configuration folder | Controller location |
+| --- | --- | --- |
+| Windows | `%APPDATA%\mpv\` | `%APPDATA%\mpv\scripts\osc_tethys.lua` |
+| Portable Windows | `portable_config\` beside `mpv.exe` | `portable_config\scripts\osc_tethys.lua` |
+| Linux | `~/.config/mpv/` | `~/.config/mpv/scripts/osc_tethys.lua` |
 
-* `osc=no` will disable the default `osc.lua`
-* `border=no` will remove the window titlebar and frame. You can still drag a window by dragging the video.
-* `keep-open=yes` will keep the player open after the video has finished.
-* `keepaspect-window=no` will allow black borders around the video when maximized or half screen.
+If you start mpv with a custom configuration directory, use that directory instead. Back up your current `mpv.conf` and controller outside the scripts folder.
+
+### 2. Install the script
+
+1. Open [osc_tethys.lua](osc_tethys.lua) and click **Download raw file**, or [save the raw Lua file](https://raw.githubusercontent.com/Camren584/mpv-osc-tethys/master/osc_tethys.lua) with **Ctrl+S**.
+2. Save it as `osc_tethys.lua` in the `scripts` folder from step 1. Check that the filename ends in `.lua`. Windows can append `.txt` if the save dialog is set to text files.
+3. Move other on-screen controllers and the legacy `mpv_thumbnail_script_server.lua` out of `scripts`. Only the new Lua file is needed. Existing playlist helpers such as `autoload.lua` can stay.
+
+### 3. Disable mpv's built-in controls
+
+Open or create `mpv.conf` in the configuration folder, one level above `scripts`. Set `osc=no` once and keep your unrelated settings. The other three lines below are optional. They hide the native window border, keep the last frame visible and allow free window resizing.
 
 ```ini
 osc=no
@@ -49,217 +41,90 @@ keep-open=yes
 keepaspect-window=no
 ```
 
-(3) Edit `~/.config/mpv/input.conf` (`%APPDATA%\mpv\input.conf` on Windows) to rebind LEFT/RIGHT arrows to exactly 5s skips.
+### 4. Check the installation
+
+Open a local video in a new mpv process. Move the mouse to reveal the red timeline, hover the speaker to expand the volume slider and press **?** to open the keyboard shortcuts panel. Press **Esc** to close it.
+
+### Troubleshooting and removal
+
+- **Two control bars** — Check that the active `mpv.conf` contains `osc=no` and only one controller is installed.
+- **No controls** — Check the folder and file extension. If you use `portable_config`, put both the script and configuration there as shown above.
+- **Shortcut conflicts** — The controller supplies the bindings below. Set `shortcuts=no` in [the options file](#options) to use your keyboard mappings. Custom bindings go in `input.conf`. Lines such as `RIGHT seek 5 exact` cause errors in `mpv.conf`.
+- **No preview image** — Try a seekable local video first. See [media support](#media-and-platform-support) for decoder requirements and network behavior.
+- **Update or uninstall** — Close mpv. To update, replace just `osc_tethys.lua`. To uninstall, move it outside `scripts` and restore your backed-up configuration and controller. To return to mpv's own controls, set `osc=yes` and restore `border=yes` if desired.
+
+## Playback
+
+| Action | Control |
+| --- | --- |
+| Play or pause | Click the video, K or Space |
+| Temporary 2× speed | Hold Space or hold the left mouse button during playback |
+| Fullscreen | Double-click the video or press F |
+| Floating miniplayer | I toggles the always-on-top window |
+| Maximize or restore | T |
+| Seek 5 seconds | Left or Right arrow, or scroll on the timeline |
+| Seek 10 seconds | J or L |
+| Seek by percentage | 0 through 9 for 0% through 90% |
+| Jump to start or end | Home or End |
+| Previous or next chapter | Ctrl+Left or Ctrl+Right |
+| Previous or next video | Shift+P or Shift+N |
+| Previous or next frame | Comma or period |
+| Adjust playback speed | < or > |
+| Mute or unmute | M or click the speaker |
+| Change volume | Up or Down, scroll on the speaker, or drag its expanded slider |
+| Toggle captions | C |
+| Toggle file loop or playlist autoplay | R or A |
+| Open settings | G or the gear |
+| Browse chapters, transcript or playlist | H, V or P |
+| Copy path or URL | Ctrl+C, or Ctrl+Shift+C to include the time |
+| Screenshot | S |
+| Stats for nerds or keyboard shortcuts | Shift+I or ? |
+| Close an overlay or leave fullscreen | Esc |
+
+Drag the red timeline handle to preview a position and release to seek. Pull upward during the drag for ten times finer horizontal control. Repeated skips in the same direction accumulate in a red badge. Click the time display to toggle remaining time. Drag on empty video to move a window.
+
+Right-click for loop, copy, screenshot and diagnostics actions. The settings menu supports the wheel, arrows and Enter. The sleep timer pauses playback. Stable volume uses FFmpeg's `dynaudnorm` filter and voice boost uses a midrange equalizer. These settings depend on the filters in your mpv build.
+
+## Media and platform support
+
+- Preview frames come from a second mpv process, one request at a time, with a temporary cache of up to 32 frames. The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. The timeline still shows timestamps without frames.
+- Chapters use the file's chapter list. The transcript uses text cues currently loaded by mpv. Image subtitles and media without text captions cannot provide a transcript. Quality selects among video tracks actually exposed by the file or stream.
+- The floating action row provides loop, screenshot, transcript, copy, chapters, miniplayer and more options. There is no account integration, voting, comments, shopping or cloud transcription. Clipboard, dragging and window placement depend on platform support.
+- Stats display mpv's own frame, codec, cache and audio information. Shortcuts are read from active input bindings. See the [mpv manual](https://mpv.io/manual/master/) for property and command details.
+
+## Options
+
+Place overrides in `script-opts/tethys.conf` under the mpv configuration directory. The defaults are shown below. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active. Legacy layout and thumbnail-worker options do not apply.
 
 ```ini
-# Defaults: https://github.com/mpv-player/mpv/blob/master/etc/input.conf
-
-# Seek by exactly 5s instead of relative+keyframes 10s
-RIGHT seek  5 exact            # forward
-LEFT  seek -5 exact            # backward
-WHEEL_UP      seek  5 exact    # forward
-WHEEL_DOWN    seek -5 exact    # backward
-# Seek by exactly 30s instead of relative+keyframes 60s
-UP    seek  30 exact           # forward
-DOWN  seek -30 exact           # backward
-```
-
-(4) Close and reopen MPV to view the new Tethys theme!
-
-## Configuration
-
-If you don't like any of the default colors/sizes, you can create a few text files to configure certain settings.
-
-#### tethys.conf
-
-A complete list of configuration keys can be found at the top of [`osc_tethys.lua`](osc_tethys.lua).
-
-* Windows: `%APPDATA%\mpv\script-opts\tethys.conf`
-* Linux: `~/.config/mpv/script-opts/tethys.conf`
-
-```ini
-### Config
-showPictureInPictureButton=yes
-showSpeedButton=yes
-# Show name and shortcut of buttons on hover
-showShortcutTooltip=yes
-# Show chapter above timestamp in seekbar tooltip
-showChapterTooltip=yes
-# skipback/skipfrwd amount in seconds
+scale=1
+hideDelay=2.6
 skipBy=5
-# RightClick skipback/skipfrwd amount in seconds
-skipByMore=30
-# "exact" (mordenx default) or "relative+keyframes" (mpv default)
-skipMode=exact
-# PictureInPicture 33% screen width, 10px from bottom right
-pipGeometry=33%+-10+-10
-# PictureInPicture will show video on all virtual desktops
+skipByMore=10
+volumeStep=5
+shortcuts=yes
+showShortcutTooltip=yes
+showChapterTooltip=yes
+showPictureInPictureButton=yes
+pipGeometry=30%+-18+-18
 pipAllWorkspaces=yes
-
-### Sizes
-# 16:9 video thumbnail = 256x144
-thumbnailSize=256
-seekbarHeight=20
-controlsHeight=64
-buttonTooltipSize=20
-windowBarHeight=44
-windowButtonSize=44
-windowTitleSize=24
-cacheTextSize=20
-timecodeSize=27
-seekbarTimestampSize=30
-seekbarTimestampOutline=1
-chapterTickSize=6
-windowTitleOutline=1
-
-### Colors (uses GGBBRR for some reason)
-### Alpha ranges 0 (opaque) .. 255 (transparent)
-textColor=FFFFFF
-buttonColor=CCCCCC
-buttonHoveredColor=FFFFFF
-buttonHoveredRectColor=000000
-# Easily debug button geometry by setting buttonHoveredRectAlpha to 80
-buttonHoveredRectAlpha=255
-tooltipColor=CCCCCC
-windowBarColor=000000
-# windowBarAlpha (80 is mpv default) (255 morden default)
-windowBarAlpha=255
-windowButtonColor=CCCCCC
-closeButtonHoveredColor=1111DD
-seekbarHandleColor=FFFFFF
-seekbarFgColor=483DD7
-seekbarBgColor=929292
-seekbarCacheColor=000000
-seekbarCacheAlpha=128
-chapterTickColor=CCCCCC
+thumbnails=yes
+thumbnailSize=360
+networkPreviews=no
+font=Arial
+# ASS colors use BBGGRR order
+seekbarFgColor=3300FF
 ```
 
-#### osc.conf
+Network previews are opt-in. They open the direct HTTP(S) media URL again, without browser cookies or a site extractor. Watch pages, authenticated streams and live media may only show timestamps.
 
-A complete list of configuration keys inherited from `osc.lua` can [be found in the source code](https://github.com/mpv-player/mpv/blob/master/player/lua/osc.lua) or [its documentation](https://mpv.io/manual/master/#configurable-options).
+## Test the controller
 
-Note that tethys ignores a few options in `osc.conf` that are already covered by `tethys.conf`.
+From the repository root, run the following commands with mpv on PATH. Use a fresh location for the generated sample. The test needs a desktop that can fit a 1280 × 720 client window. Leave the pointer still while it runs. The script sends real mpv input commands and exits with the number of failed checks.
 
-* Windows: `%APPDATA%\mpv\script-opts\osc.conf`
-* Linux: `~/.config/mpv/script-opts/osc.conf`
-
-```ini
-# Timestamp
-# Display total time instead of remaining time
-timetotal=no
-# Display timecodes with milliseconds
-timems=no
-
-# Whether to display the chapters/playlist at the OSD when left-clicking the next/previous OSC buttons, respectively.
-playlist_osd=yes
-chapters_osd=yes
-
-# Duration of fade out in ms, 0 = no fade
-fadeduration=200
-
-# Minimum amount of pixels the mouse has to move between ticks to make the OSC show up. Default pre-0.21.0 was 3.
-minmousemove=0
-
-# auto=hide/show on mouse move
-# Also supports never and always
-visibility=auto
-
-# Use a Unicode minus sign instead of an ASCII hyphen when displaying the remaining playback time.
-unicodeminus=no
+```sh
+mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
+mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --no-audio --pause --volume=60 --script=osc_tethys.lua --script=tests/controls.lua sample.mp4
 ```
 
-#### mpv_thumbnail_script.conf
-
-A complete list of configuration keys for mpv_thumbnail_script can [be found in the source code](https://github.com/TheAMM/mpv_thumbnail_script/blob/master/src/options.lua) or [its documentation](https://github.com/TheAMM/mpv_thumbnail_script#configuration).
-
-Note that `thumbnailSize` in `tethys.conf` overrides `thumbnail_width` and `thumbnail_height`. Tethys also forces `mpv_no_sub=yes` and `mpv_no_config=yes` to make thumbnails easier to read.
-
-* Windows: `%APPDATA%\mpv\script-opts\mpv_thumbnail_script.conf`
-* Linux: `~/.config/mpv/script-opts/mpv_thumbnail_script.conf`
-
-```ini
-# Automatically generate the thumbnails on video load, without a keypress
-autogenerate=yes
-
-# 1 hour, Only automatically thumbnail videos shorter than this (seconds)
-autogenerate_max_duration=3600
-
-# SHA1-sum filenames over this length
-# It's nice to know what files the thumbnails are (hence directory names)
-# but long URLs may approach filesystem limits.
-hash_filename_length=128
-
-# Use mpv to generate thumbnail even if ffmpeg is found in PATH
-# ffmpeg does not handle ordered chapters (MKVs which rely on other MKVs)!
-# mpv is a bit slower, but has better support overall (eg. subtitles in the previews)
-prefer_mpv=yes
-
-# Disable the built-in keybind ("T") to add your own
-disable_keybinds=no
-
-# The thumbnail count target
-# (This will result in a thumbnail every ~10 seconds for a 25 minute video)
-thumbnail_count=150
-
-# The above target count will be adjusted by the minimum and
-# maximum time difference between thumbnails.
-# The thumbnail_count will be used to calculate a target separation,
-# and min/max_delta will be used to constrict it.
-
-# In other words, thumbnails will be:
-#   at least min_delta seconds apart (limiting the amount)
-#   at most max_delta seconds apart (raising the amount if needed)
-min_delta=5
-# 120 seconds aka 2 minutes will add more thumbnails when the video is over 5 hours!
-max_delta=90
-
-
-# Overrides for remote urls (you generally want less thumbnails!)
-# Thumbnailing network paths will be done with mpv
-
-# Allow thumbnailing network paths (naive check for "://")
-thumbnail_network=no
-# Override thumbnail count, min/max delta
-remote_thumbnail_count=60
-remote_min_delta=15
-remote_max_delta=120
-
-# Try to grab the raw stream and disable ytdl for the mpv subcalls
-# Much faster than passing the url to ytdl again, but may cause problems with some sites
-remote_direct_stream=yes
-```
-
-#### autoload.lua
-
-* Windows: `%APPDATA%\mpv\script-opts\autoload.conf`
-* Linux: `~/.config/mpv/script-opts/autoload.conf`
-
-```ini
-disabled=no
-images=yes
-videos=yes
-audio=yes
-ignore_hidden=yes
-```
-
-## Notes
-
-* https://github.com/mpv-player/mpv/blob/master/player/lua/osc.lua
-* https://github.com/mpv-player/mpv/blob/master/TOOLS/lua/autoload.lua
-* https://github.com/Zren/mpvz/issues/13 (`osc_tethys.lua` Development Notes)
-* https://github.com/mpv-player/mpv/blob/master/player/lua/assdraw.lua
-* https://github.com/mpv-player/mpv/blob/master/sub/osd.c
-* https://github.com/libass/libass/wiki/ASSv5-Override-Tags
-* https://github.com/libass/libass/wiki/Libass'-ASS-Extensions
-* https://mpv.io/manual/master/
-* https://bomi-player.github.io/gallery.html (Tethys icon set designed by Kotus Works)
-
-## Other Themes
-
-I haven't tried these, but have used them as reference.
-
-* https://github.com/cyl0/MordenX
-* https://github.com/maoiscat/mpv-osc-morden
-* https://github.com/maoiscat/mpv-light-box
-* https://github.com/TheAMM/mpv_thumbnail_script
-* https://github.com/darsain/uosc
+This project is a fork of [Zren/mpv-osc-tethys](https://github.com/Zren/mpv-osc-tethys). The legacy thumbnail worker retains its original licensing and credits.
