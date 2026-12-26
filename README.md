@@ -2,7 +2,7 @@
 
 A YouTube-style desktop player built as a single mpv Lua script. Move the pointer to reveal the controls. Hover a button for its name and shortcut. Press **?** for keyboard shortcuts or **Shift+I** for live playback statistics.
 
-**[Download osc_tethys.lua](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/osc_tethys.lua)** · [Installation guide](#install) · [Example mpv.conf](mpv.conf.example) · [Shortcuts](#playback) · [Configuration](#options)
+**[Download mpv-youtube-layout.lua](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/mpv-youtube-layout.lua)** · [Installation guide](#install) · [Example mpv.conf](mpv.conf.example) · [Shortcuts](#playback) · [Configuration](#options)
 
 ![Fullscreen player with the expanded volume slider and M shortcut](docs/player.jpg)
 
@@ -18,16 +18,16 @@ Close mpv. Use the folder for your installation below. Create the folder and its
 
 | Installation | Configuration folder | Controller location |
 | --- | --- | --- |
-| Windows | `%APPDATA%\mpv\` | `%APPDATA%\mpv\scripts\osc_tethys.lua` |
-| Portable Windows | `portable_config\` beside `mpv.exe` | `portable_config\scripts\osc_tethys.lua` |
-| Linux | `~/.config/mpv/` | `~/.config/mpv/scripts/osc_tethys.lua` |
+| Windows | `%APPDATA%\mpv\` | `%APPDATA%\mpv\scripts\mpv-youtube-layout.lua` |
+| Portable Windows | `portable_config\` beside `mpv.exe` | `portable_config\scripts\mpv-youtube-layout.lua` |
+| Linux | `~/.config/mpv/` | `~/.config/mpv/scripts/mpv-youtube-layout.lua` |
 
 If you start mpv with a custom configuration directory, use that directory instead. Some Windows builds also load an existing `mpv\mpv.conf` beside `mpv.exe`. Run `mpv -v` with a video and look for `Reading config file` to check which files are active. Back up your current `mpv.conf` and controller outside the scripts folder.
 
 ### 2. Install the script
 
-1. Open [osc_tethys.lua](osc_tethys.lua) and click **Download raw file**, or [save the raw Lua file](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/osc_tethys.lua) with **Ctrl+S**.
-2. Save it as `osc_tethys.lua` in the `scripts` folder from step 1. Check that the filename ends in `.lua`. Windows can append `.txt` if the save dialog is set to text files.
+1. Open [mpv-youtube-layout.lua](mpv-youtube-layout.lua) and click **Download raw file**, or [save the raw Lua file](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/mpv-youtube-layout.lua) with **Ctrl+S**.
+2. Save it as `mpv-youtube-layout.lua` in the `scripts` folder from step 1. Check that the filename ends in `.lua`. Windows can append `.txt` if the save dialog is set to text files.
 3. Move other on-screen controllers and the legacy `mpv_thumbnail_script_server.lua` out of `scripts`. Only the new Lua file is needed. Existing playlist helpers such as `autoload.lua` can stay.
 
 ### 3. Disable mpv's built-in controls
@@ -45,7 +45,7 @@ volume-max=100
 
 Only `osc=no` is required. The other settings hide mpv's built-in adjustment bar and window border, keep the last frame visible, allow free resizing and set the normal volume ceiling to 100%. **Volume boost** can raise it to 200%.
 
-Upgrading from the old fork? Keep the filenames `osc_tethys.lua` and `script-opts/tethys.conf`. The controller already handles the mouse and keyboard shortcuts.
+**Upgrading from an earlier version?** Move the previous controller outside `scripts` before installing `mpv-youtube-layout.lua` so only one controller loads. If you customized the controller options, rename its file in `script-opts` to `mpv-youtube-layout.conf`. Keep your settings inside the file.
 
 ### 4. Check the installation
 
@@ -57,7 +57,7 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 - **No controls** — Check the folder and file extension. If you use `portable_config`, put both the script and configuration there as shown above.
 - **Shortcut conflicts** — The controller supplies the bindings below. Set `shortcuts=no` in [the options file](#options) to use your keyboard mappings. Custom bindings go in `input.conf`. Lines such as `RIGHT seek 5 exact` cause errors in `mpv.conf`.
 - **No preview image** — Try a seekable local video first. See [media support](#media-and-platform-support) for decoder requirements and network behavior.
-- **Update or uninstall** — Close mpv. To update, replace just `osc_tethys.lua`. To uninstall, move it outside `scripts` and restore your backed-up configuration and controller. To return to mpv's own controls, set `osc=yes` and restore `border=yes` if desired.
+- **Update or uninstall** — Close mpv. To update, replace just `mpv-youtube-layout.lua`. To uninstall, move it outside `scripts` and restore your backed-up configuration and controller. To return to mpv's own controls, set `osc=yes` and restore `border=yes` if desired.
 
 ## Playback
 
@@ -113,7 +113,9 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 
 ## Options
 
-Place overrides in `script-opts/tethys.conf` under the mpv configuration directory. The defaults are shown below. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active. Legacy layout and thumbnail-worker options do not apply.
+Place overrides in `script-opts/mpv-youtube-layout.conf` under the mpv configuration directory. The defaults are shown below. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active. Legacy layout and thumbnail-worker options do not apply.
+
+For command-line overrides, use the hyphenated prefix, as in `--script-opts=mpv-youtube-layout-volumeStep=7`. For custom `script-binding` or `script-message-to` commands in `input.conf`, mpv uses the client name `mpv_youtube_layout` with underscores.
 
 ```ini
 scale=1
@@ -144,7 +146,7 @@ From the repository root, run the following commands with mpv on PATH. Use a fre
 
 ```sh
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
-mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=osc_tethys.lua --script=tests/controls.lua sample.mp4
+mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=mpv-youtube-layout.lua --script=tests/controls.lua sample.mp4
 ```
 
 This project is a fork of [Zren/mpv-osc-tethys](https://github.com/Zren/mpv-osc-tethys). The legacy thumbnail worker retains its original licensing and credits.

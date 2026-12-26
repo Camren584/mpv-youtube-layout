@@ -1,4 +1,4 @@
--- Tethys for mpv. All drawing, input regions and pointer coordinates share
+-- mpv YouTube Layout. All drawing, input regions and pointer coordinates share
 -- one logical canvas. Keep this file self contained for drop-in installs.
 local mp = require "mp"
 local utils = require "mp.utils"
@@ -10,7 +10,9 @@ local opts = {
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,
     font = "Arial", seekbarFgColor = "3300FF",
 }
-require("mp.options").read_options(opts, "tethys")
+local layout="mpv-youtube-layout"
+local workerOption=layout.."-worker"
+local normalizer=layout.."-norm"
 local get, num, native = mp.get_property, mp.get_property_number, mp.get_property_native
 local set, cmd, clock = mp.set_property_native, mp.commandv, mp.get_time
 local fmt, min, max, floor, abs = string.format, math.min, math.max, math.floor, math.abs
@@ -18,7 +20,7 @@ local function clamp(x, a, b) return max(a, min(x, b)) end
 local function round(x) return floor(x + .5) end
 local windows=package.config:sub(1,1)=="\\"
 local tmp=windows and (os.getenv("TEMP") or os.getenv("TMP")) or (os.getenv("TMPDIR") or "/tmp")
-local function tempBase(token) return utils.join_path(tmp,"tethys-"..token) end
+local function tempBase(token) return utils.join_path(tmp,layout.."-"..token) end
 
 -- The same file runs in a private, paused mpv for local scrubbing. Keep the
 -- demuxer and decoder open across seeks. Only one numeric request can be in
@@ -58,11 +60,12 @@ local function previewWorker(base)
         cmd("seek",t,"absolute+exact")
     end)
 end
-local token=mp.get_opt("tethysworker")
+local token=mp.get_opt(workerOption)
 if token and token:match("^%d+%-%d+%-%d+$") then
     previewWorker(tempBase(token))
     return
 end
+require("mp.options").read_options(opts,layout)
 
 local function timecode(t)
     t = max(0, floor(t or 0))
@@ -294,7 +297,7 @@ local function startWorker()
     thumbs.worker=worker
     local args=decoderArgs()
     for _,v in ipairs({"--vo=null","--pause","--keep-open=yes","--script="..script,
-        "--script-opts=tethysworker="..id,"--vf=scale="..w..":"..h..",format=bgra","--",s.source}) do
+        "--script-opts="..workerOption.."="..id,"--vf=scale="..w..":"..h..",format=bgra","--",s.source}) do
         args[#args+1]=v
     end
     worker.job=mp.command_native_async({name="subprocess",args=args,playback_only=true},function()
@@ -737,11 +740,11 @@ local function filterEnabled(name)
     return false
 end
 local function stableVolume()
-    local on=filterEnabled("tethys_norm")
-    if on then cmd("af","remove","@tethys_norm")
+    local on=filterEnabled(normalizer)
+    if on then cmd("af","remove","@"..normalizer)
     elseif not num("aid") then return flash("Select an audio track first")
-    else cmd("af","add","@tethys_norm:lavfi=[dynaudnorm=f=150:g=9]") end
-    if on==filterEnabled("tethys_norm") then return flash("Stable volume unavailable") end
+    else cmd("af","add","@"..normalizer..":lavfi=[dynaudnorm=f=150:g=9]") end
+    if on==filterEnabled(normalizer) then return flash("Stable volume unavailable") end
     flash(on and "Stable volume off" or "Stable volume on")
 end
 local function trackName(t)
@@ -782,7 +785,7 @@ local function menuRows()
                 current[t.type]=trackName(t)
             end
         end
-        add("Stable volume","sound",stableVolume,nil,filterEnabled("tethys_norm"))
+        add("Stable volume","sound",stableVolume,nil,filterEnabled(normalizer))
         add("Volume boost","volume",boost,nil,s.previousMax~=nil)
         add("Miniplayer","pip",run("pip"),"pip",s.pip~=nil)
         go("Audio track","speaker","audio",current.audio)

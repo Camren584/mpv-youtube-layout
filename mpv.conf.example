@@ -1,5 +1,5 @@
 # mpv YouTube Layout
-# Install scripts/osc_tethys.lua before disabling mpv's built-in controller.
+# Install scripts/mpv-youtube-layout.lua before disabling mpv's built-in controller.
 osc=no
 
 # Optional display and playback settings
