@@ -1,0 +1,12 @@
+# mpv YouTube Layout
+# Install scripts/osc_tethys.lua before disabling mpv's built-in controller.
+osc=no
+
+# Optional display and playback settings
+osd-bar=no
+border=no
+keep-open=yes
+keepaspect-window=no
+
+# Volume boost raises this to 200 while enabled.
+volume-max=100

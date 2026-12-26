@@ -1,8 +1,8 @@
-# Tethys for mpv · YouTube-style controls
+# mpv YouTube Layout
 
 A YouTube-style desktop player built as a single mpv Lua script. Move the pointer to reveal the controls. Hover a button for its name and shortcut. Press **?** for keyboard shortcuts or **Shift+I** for live playback statistics.
 
-**[Download osc_tethys.lua](https://raw.githubusercontent.com/Camren584/mpv-osc-tethys/master/osc_tethys.lua)** · [Installation guide](#install) · [Shortcuts](#playback) · [Configuration](#options)
+**[Download osc_tethys.lua](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/osc_tethys.lua)** · [Installation guide](#install) · [Example mpv.conf](mpv.conf.example) · [Shortcuts](#playback) · [Configuration](#options)
 
 ![Fullscreen player with the expanded volume slider and M shortcut](docs/player.jpg)
 
@@ -22,24 +22,30 @@ Close mpv. Use the folder for your installation below. Create the folder and its
 | Portable Windows | `portable_config\` beside `mpv.exe` | `portable_config\scripts\osc_tethys.lua` |
 | Linux | `~/.config/mpv/` | `~/.config/mpv/scripts/osc_tethys.lua` |
 
-If you start mpv with a custom configuration directory, use that directory instead. Back up your current `mpv.conf` and controller outside the scripts folder.
+If you start mpv with a custom configuration directory, use that directory instead. Some Windows builds also load an existing `mpv\mpv.conf` beside `mpv.exe`. Run `mpv -v` with a video and look for `Reading config file` to check which files are active. Back up your current `mpv.conf` and controller outside the scripts folder.
 
 ### 2. Install the script
 
-1. Open [osc_tethys.lua](osc_tethys.lua) and click **Download raw file**, or [save the raw Lua file](https://raw.githubusercontent.com/Camren584/mpv-osc-tethys/master/osc_tethys.lua) with **Ctrl+S**.
+1. Open [osc_tethys.lua](osc_tethys.lua) and click **Download raw file**, or [save the raw Lua file](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/osc_tethys.lua) with **Ctrl+S**.
 2. Save it as `osc_tethys.lua` in the `scripts` folder from step 1. Check that the filename ends in `.lua`. Windows can append `.txt` if the save dialog is set to text files.
 3. Move other on-screen controllers and the legacy `mpv_thumbnail_script_server.lua` out of `scripts`. Only the new Lua file is needed. Existing playlist helpers such as `autoload.lua` can stay.
 
 ### 3. Disable mpv's built-in controls
 
-Open or create `mpv.conf` in the configuration folder, one level above `scripts`. Set `osc=no` once and keep your unrelated settings. The other three lines below are optional. They hide the native window border, keep the last frame visible and allow free window resizing.
+If you already have an active `mpv.conf`, merge the settings below and keep your personal preferences. For a fresh install, save [mpv.conf.example](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/mpv.conf.example) as `mpv.conf` in the configuration folder.
 
 ```ini
 osc=no
+osd-bar=no
 border=no
 keep-open=yes
 keepaspect-window=no
+volume-max=100
 ```
+
+Only `osc=no` is required. The other settings hide mpv's built-in adjustment bar and window border, keep the last frame visible, allow free resizing and set the normal volume ceiling to 100%. **Volume boost** can raise it to 200%.
+
+Upgrading from the old fork? Keep the filenames `osc_tethys.lua` and `script-opts/tethys.conf`. The controller already handles the mouse and keyboard shortcuts.
 
 ### 4. Check the installation
 
@@ -99,7 +105,7 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 
 ## Media and platform support
 
-- For local seek previews, Tethys starts a silent mpv decoder as the pointer approaches the timeline, reuses it while scrubbing and closes it after ten idle seconds. Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. Only visible playlist entries and hovered neighbors are requested. Up to 32 temporary frames are cached per video.
+- For local seek previews, the controller starts a silent mpv decoder as the pointer approaches the timeline, reuses it while scrubbing and closes it after ten idle seconds. Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. Only visible playlist entries and hovered neighbors are requested. Up to 32 temporary frames are cached per video.
 - The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. Set `thumbnails=no` to keep the timeline timestamps and disable preview processes.
 - Chapters use the file's chapter list. Quality selects among video tracks actually exposed by the file or stream.
 - The floating action row provides loop, screenshot, transcript, copy, chapters, miniplayer and more options. There is no account integration, voting, comments, shopping or cloud transcription. Clipboard, dragging and window placement depend on platform support.
