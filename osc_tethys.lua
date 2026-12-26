@@ -4,7 +4,7 @@ local mp = require "mp"
 local utils = require "mp.utils"
 local assdraw = require "mp.assdraw"
 local opts = {
-    scale = 1, hideDelay = 2.6, pauseHideDelay = 5, skipBy = 5, skipByMore = 10, volumeStep = 5,
+    scale = 1, hideDelay = 2.6, pauseHideDelay = 3, skipBy = 5, skipByMore = 10, volumeStep = 5,
     showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true,
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,

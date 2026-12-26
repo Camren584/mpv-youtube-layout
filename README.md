@@ -83,7 +83,7 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 
 Drag the red timeline handle to preview a position and release to seek. Pull upward during the drag for ten times finer horizontal control. Repeated skips in the same direction accumulate in a red badge. Click the time display to toggle remaining time. Drag on empty video to move a window.
 
-When paused, the controls fade after five seconds of inactivity, even if the pointer rests on a button. Move the mouse to bring them back. Open menus, panels and active drags stay visible.
+When paused, the controls fade after three seconds of inactivity, even if the pointer rests on a button. Move the mouse to bring them back. Open menus, panels and active drags stay visible.
 
 In a playlist, hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Press **P** to see the playlist with thumbnails for local videos. Very narrow windows omit the paired buttons.
 
@@ -112,7 +112,7 @@ Place overrides in `script-opts/tethys.conf` under the mpv configuration directo
 ```ini
 scale=1
 hideDelay=2.6
-pauseHideDelay=5
+pauseHideDelay=3
 skipBy=5
 skipByMore=10
 volumeStep=5
