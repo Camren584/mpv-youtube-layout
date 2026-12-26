@@ -1,8 +1,8 @@
 # mpv YouTube Layout
 
-A YouTube-style desktop player built as a single mpv Lua script. Move the pointer to reveal the controls. Hover a button for its name and shortcut. Press **?** for keyboard shortcuts or **Shift+I** for live playback statistics.
+A YouTube-style controller for mpv with seek previews, playlist thumbnails, a speed slider and a floating miniplayer. The icons and preview decoder are built into one Lua script.
 
-**[Download mpv-youtube-layout.lua](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/mpv-youtube-layout.lua)** · [Installation guide](#install) · [Example mpv.conf](mpv.conf.example) · [Shortcuts](#playback) · [Configuration](#options)
+**[Download the install ZIP](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip)** · [Lua only](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) · [Release notes](https://github.com/Camren584/mpv-youtube-layout/releases/latest) · [Install](#install) · [Shortcuts](#playback) · [Options](#options)
 
 ![Fullscreen player with the expanded volume slider and M shortcut](docs/player.jpg)
 
@@ -10,11 +10,15 @@ A YouTube-style desktop player built as a single mpv Lua script. Move the pointe
 
 ## Install
 
-You need a recent [mpv](https://mpv.io/installation/) build with Lua and ASS overlays. For thumbnail previews, use a build with encoding support. This version was tested on Windows with mpv 0.42.0-303-gaf4a2cd74.
+Install [mpv](https://mpv.io/installation/) first. Use a recent build with Lua and ASS overlays. Encoding support is needed for playlist thumbnails and fallback previews. This controller was tested on Windows with mpv 0.42.0-303-gaf4a2cd74.
 
-### 1. Find the configuration folder
+### 1. Download and extract
 
-Close mpv. Use the folder for your installation below. Create the folder and its `scripts` subfolder if necessary. On Windows, paste the path into the File Explorer address bar.
+Close mpv. Download [mpv-youtube-layout.zip](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip) from the release assets and extract it to a temporary folder. The ZIP includes `INSTALL.txt`, a starter `mpv.conf`, the controller in `scripts` and optional settings in `script-opts`.
+
+### 2. Find your mpv configuration folder
+
+Create the folder if it does not exist. On Windows, paste the path into the File Explorer address bar.
 
 | Installation | Configuration folder | Controller location |
 | --- | --- | --- |
@@ -24,15 +28,13 @@ Close mpv. Use the folder for your installation below. Create the folder and its
 
 If you start mpv with a custom configuration directory, use that directory instead. Some Windows builds also load an existing `mpv\mpv.conf` beside `mpv.exe`. Run `mpv -v` with a video and look for `Reading config file` to check which files are active. Back up your current `mpv.conf` and controller outside the scripts folder.
 
-### 2. Install the script
+### 3. Install or update
 
-1. Open [mpv-youtube-layout.lua](mpv-youtube-layout.lua) and click **Download raw file**, or [save the raw Lua file](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/mpv-youtube-layout.lua) with **Ctrl+S**.
-2. Save it as `mpv-youtube-layout.lua` in the `scripts` folder from step 1. Check that the filename ends in `.lua`. Windows can append `.txt` if the save dialog is set to text files.
-3. Move other on-screen controllers and the legacy `mpv_thumbnail_script_server.lua` out of `scripts`. Only the new Lua file is needed. Existing playlist helpers such as `autoload.lua` can stay.
+- **Fresh install** — Copy `mpv.conf`, `scripts` and `script-opts` from the extracted ZIP directly into the empty configuration folder.
+- **Existing mpv setup** — Copy only [mpv-youtube-layout.lua](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) into `scripts`. Create that subfolder if needed. Set `osc=no` in your active `mpv.conf`. Keep the rest of your configuration.
+- **Upgrading** — Replace only the controller file. Move any older controller and legacy thumbnail server outside `scripts` to avoid duplicate controls. If you customized an earlier options file, rename it to `script-opts/mpv-youtube-layout.conf`. Playlist helpers such as `autoload.lua` can stay.
 
-### 3. Disable mpv's built-in controls
-
-If you already have an active `mpv.conf`, merge the settings below and keep your personal preferences. For a fresh install, save [mpv.conf.example](https://raw.githubusercontent.com/Camren584/mpv-youtube-layout/master/mpv.conf.example) as `mpv.conf` in the configuration folder.
+The [starter configuration](mpv.conf.example) uses these settings.
 
 ```ini
 osc=no
@@ -45,8 +47,6 @@ volume-max=100
 
 Only `osc=no` is required. The other settings hide mpv's built-in adjustment bar and window border, keep the last frame visible, allow free resizing and set the normal volume ceiling to 100%. **Volume boost** can raise it to 200%.
 
-**Upgrading from an earlier version?** Move the previous controller outside `scripts` before installing `mpv-youtube-layout.lua` so only one controller loads. If you customized the controller options, rename its file in `script-opts` to `mpv-youtube-layout.conf`. Keep your settings inside the file.
-
 ### 4. Check the installation
 
 Open a local video in a new mpv process. Move the mouse to reveal the red timeline, hover the speaker to expand the volume slider and press **?** to open the keyboard shortcuts panel. Press **Esc** to close it.
@@ -57,7 +57,7 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 - **No controls** — Check the folder and file extension. If you use `portable_config`, put both the script and configuration there as shown above.
 - **Shortcut conflicts** — The controller supplies the bindings below. Set `shortcuts=no` in [the options file](#options) to use your keyboard mappings. Custom bindings go in `input.conf`. Lines such as `RIGHT seek 5 exact` cause errors in `mpv.conf`.
 - **No preview image** — Try a seekable local video first. See [media support](#media-and-platform-support) for decoder requirements and network behavior.
-- **Update or uninstall** — Close mpv. To update, replace just `mpv-youtube-layout.lua`. To uninstall, move it outside `scripts` and restore your backed-up configuration and controller. To return to mpv's own controls, set `osc=yes` and restore `border=yes` if desired.
+- **Uninstall** — Close mpv. Move `mpv-youtube-layout.lua` outside `scripts` and restore your backed-up configuration and controller. To return to mpv's own controls, set `osc=yes` and restore `border=yes` if desired.
 
 ## Playback
 
@@ -113,7 +113,7 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 
 ## Options
 
-Place overrides in `script-opts/mpv-youtube-layout.conf` under the mpv configuration directory. The defaults are shown below. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active. Legacy layout and thumbnail-worker options do not apply.
+Place overrides in `script-opts/mpv-youtube-layout.conf` under the mpv configuration directory. The ZIP includes a commented template. Remove the leading `#` from a setting to override its default, then restart mpv. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active.
 
 For command-line overrides, use the hyphenated prefix, as in `--script-opts=mpv-youtube-layout-volumeStep=7`. For custom `script-binding` or `script-message-to` commands in `input.conf`, mpv uses the client name `mpv_youtube_layout` with underscores.
 
@@ -149,4 +149,6 @@ mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.m
 mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=mpv-youtube-layout.lua --script=tests/controls.lua sample.mp4
 ```
 
-This project is a fork of [Zren/mpv-osc-tethys](https://github.com/Zren/mpv-osc-tethys). The legacy thumbnail worker retains its original licensing and credits.
+## Credits
+
+This project is a fork of [Zren/mpv-osc-tethys](https://github.com/Zren/mpv-osc-tethys).
