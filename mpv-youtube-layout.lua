@@ -9,6 +9,7 @@ local opts = {
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,
     font = "Arial", seekbarFgColor = "3300FF",
+    preferEnglishDialogue = true, repairClosedCaptions = true,
 }
 local layout="mpv-youtube-layout"
 local workerOption=layout.."-worker"
@@ -90,7 +91,7 @@ local red,white,black = opts.seekbarFgColor, "FFFFFF","000000"
 local overlay = mp.create_osd_overlay("ass-events")
 overlay.z = 1000
 local s = {playlist={},fade=1, last=clock(), frame=0, chapters={}, tracks={}, mx=-1, my=-1,
-    spin=0, vol=0, seek=0, dock=0, stats=false, offset=0, page=0, actions={}, keys={}}
+    spin=0, vol=0, seek=0, dock=0, grid=0, stats=false, offset=0, page=0, actions={}, keys={}}
 local function wake() s.last=clock() s.refresh=0 end
 local function flash(label, icon)
     s.flash={text=label,icon=icon,at=clock()}
@@ -154,7 +155,8 @@ local paths={
     up="m 3 15 l 12 6 21 15 19 17 12 10 5 17",
     right="m 8 4 l 10 2 20 12 10 22 8 20 16 12",
     back="m 16 4 l 14 2 4 12 14 22 16 20 8 12",
-    full="m 2 2 l 10 2 10 5 5 5 5 10 2 10 m 14 2 l 22 2 22 10 19 10 19 5 14 5 m 22 14 l 22 22 14 22 14 19 19 19 19 14 m 2 14 l 5 14 5 19 10 19 10 22 2 22",
+    full="m 2 2 l 11 2 11 4 6 4 11 9 9 11 4 6 4 11 2 11 m 22 22 l 13 22 13 20 18 20 13 15 15 13 20 18 20 13 22 13",
+    down="m 3 9 l 5 7 12 14 19 7 21 9 12 18",
     exit="m 2 3 l 3 2 9 7 9 4 11 4 11 11 4 11 4 9 7 9 m 22 21 l 21 22 15 17 15 20 13 20 13 13 20 13 20 15 17 15",
     gear="m 9 1 l 15 1 16 4 18 5 21 5 23 10 21 12 21 14 23 16 20 21 17 20 15 21 14 23 9 23 8 20 6 19 3 20 1 15 3 13 3 11 1 9 4 4 7 5 9 4 m 11 3 l 10 6 7 7 5 6 3 9 5 10 5 14 3 15 5 18 7 17 10 19 11 21 13 21 14 19 17 18 19 19 21 16 19 15 19 11 21 9 20 7 17 7 14 5 13 3 m 12 7 b 19 7 19 17 12 17 5 17 5 7 12 7 m 12 9 b 8 9 8 15 12 15 16 15 16 9 12 9",
     check="m 2 12 l 4 10 9 15 20 4 22 6 9 19",
@@ -169,6 +171,7 @@ local paths={
 local frame="m 3 3 l 21 3 b 23 3 24 4 24 6 l 24 18 b 24 20 23 21 21 21 l 3 21 b 1 21 0 20 0 18 l 0 6 b 0 4 1 3 3 3 m 3 5 b 2 5 2 5 2 6 l 2 18 b 2 19 2 19 3 19 l 21 19 b 22 19 22 19 22 18 l 22 6 b 22 5 22 5 21 5"
 paths.pip=frame.." m 12 11 l 20 11 20 17 12 17"
 paths.screen=frame
+paths.theater=frame.." m 2 15 l 22 15 22 17 2 17 m 10 6 l 7 10 10 13 9 14 4 10 9 5 m 14 6 l 15 5 20 10 15 14 14 13 17 10"
 paths.camera="m 1 6 l 6 6 8 3 16 3 18 6 23 6 23 21 1 21 m 3 8 l 3 19 21 19 21 8 17 8 15 5 9 5 7 8 m 12 8 b 19 8 19 18 12 18 5 18 5 8 12 8 m 12 10 b 8 10 8 16 12 16 16 16 16 10 12 10"
 paths.cc=frame.." m 11 10 b 10 6 4 7 4 12 4 17 10 18 11 14 l 9 13 b 8 16 6 15 6 12 6 9 8 8 9 11 m 20 10 b 19 6 13 7 13 12 13 17 19 18 20 14 l 18 13 b 17 16 15 15 15 12 15 9 17 8 18 11"
 local ring="m 12 1 b 27 1 27 23 12 23 -3 23 -3 1 12 1 m 12 3 b 0 3 0 21 12 21 24 21 24 3 12 3"
@@ -215,9 +218,9 @@ local function flushThumbs()
     thumbs.cache={}
     thumbs.failed,thumbs.cold={},nil
 end
--- Round the alpha channel of each BGRA tile once, before mapping it into
--- the overlay. Only the corner scanlines need to be touched.
-local function roundTile(path,w,h)
+-- mpv composites BGRA above ASS. Cut out a small rounded window for the
+-- time label as well as the corners, once per decoded cover.
+local function roundTile(path,w,h,badge)
     local file=io.open(path,"r+b")
     if not file then return end
     local r=round(min(w,h)*.06)
@@ -233,7 +236,26 @@ local function roundTile(path,w,h)
             end
         end
     end
+    local plainOffset=0
+    if badge then
+        -- The small Previous/Next tooltip needs the same cover without
+        -- the badge. Keep it at a second offset to avoid decoding twice.
+        file:seek("set",0)
+        local plain=file:read(w*h*4)
+        if plain and #plain==w*h*4 then
+            file:seek("set",w*h*4)
+            if file:write(plain) then plainOffset=w*h*4 end
+        end
+        local line=string.rep("\0",badge*4)
+        for j=0,23 do
+            local d=max(0,3.5-min(j,23-j))
+            local cut=round(4-math.sqrt(16-d*d))
+            file:seek("set",((h-32+j)*w+w-8-badge+cut)*4)
+            file:write(line:sub(1,(badge-2*cut)*4))
+        end
+    end
     file:close()
+    return plainOffset
 end
 local function frameKey(time)
     return clamp(round(time*2)/2,0,max(0,s.duration-.15))
@@ -252,7 +274,7 @@ local function preview(id,time,x,y,w,h,source)
     thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale)}
     if t then t.used=now return true end
 end
-local function playlistPreview(id,item,x,y)
+local function playlistPreview(id,item,x,y,w,h)
     local path=item and item.filename
     if not opts.thumbnails or not path or path:find("://",1,true) or item.cover==false then return end
     if item.cover==nil then
@@ -261,9 +283,9 @@ local function playlistPreview(id,item,x,y)
         if not info or not info.is_file then item.cover=false return end
         item.cover=mp.command_native({"normalize-path",path})
     end
-    return preview(id,nil,x,y,100,56,item.cover)
+    return preview(id,nil,x,y,w or 100,h or 56,item.cover)
 end
-local function storeFrame(key,path,w,h)
+local function storeFrame(key,path,w,h,duration)
     local file=utils.file_info(path)
     if not file or file.size~=w*h*4 then os.remove(path) return false end
     local count,oldest=0,nil
@@ -275,8 +297,10 @@ local function storeFrame(key,path,w,h)
         removeThumb(thumbs.cache[oldest])
         thumbs.cache[oldest]=nil
     end
-    roundTile(path,w,h)
-    thumbs.cache[key]={path=path,w=w,h=h,used=clock()}
+    local stamp=duration and duration>0 and timecode(duration)
+    local badge=stamp and round(select(2,fit(stamp,16)))+14
+    local plainOffset=roundTile(path,w,h,badge)
+    thumbs.cache[key]={path=path,w=w,h=h,used=clock(),stamp=stamp,badge=badge,plainOffset=plainOffset}
     s.refresh=0
     return true
 end
@@ -347,20 +371,29 @@ local function decode(key)
     local cover=type(key)=="string"
     local path=tempBase(ticket())..".bgra"
     local w,h=previewSize()
-    if cover then w,h=160,90 end
+    if cover then w,h=480,270 end
     local cache=thumbs.cache
     local args=decoderArgs()
-    local filter=cover and "lavfi=[scale=160:90:force_original_aspect_ratio=increase,crop=160:90,format=bgra]"
+    if cover then
+        args[#args+1]="--terminal=yes"
+        args[#args+1]="--no-input-terminal"
+        args[#args+1]="--no-msg-color"
+        args[#args+1]="--term-playing-msg=layout-duration=${=duration}"
+    end
+    local filter=cover and "lavfi=[scale=480:270:force_original_aspect_ratio=increase,crop=480:270,format=bgra]"
         or "scale="..w..":"..h..",format=bgra"
     for _,v in ipairs({"--frames=1",cover and "--hr-seek=no" or "--hr-seek=yes",
         "--start="..(cover and "10%" or key),"--vf="..filter,"--of=rawvideo","--ovc=rawvideo",
         "--o="..path,"--",cover and key or s.source}) do args[#args+1]=v end
     local job={key=key}
     thumbs.job=job
-    job.id=mp.command_native_async({name="subprocess",args=args,playback_only=true},function(ok,res)
+    job.id=mp.command_native_async({name="subprocess",args=args,playback_only=true,
+        capture_stdout=cover,capture_stderr=cover},function(ok,res)
         if thumbs.job==job then thumbs.job=nil end
         if cache~=thumbs.cache or job.cancelled then os.remove(path) return end
-        if not ok or res.status~=0 or not storeFrame(key,path,w,h) then
+        local log=ok and cover and ((res.stdout or "")..(res.stderr or ""))
+        local duration=log and tonumber(log:match("layout%-duration=([%d%.]+)") or "")
+        if not ok or res.status~=0 or not storeFrame(key,path,w,h,duration) then
             os.remove(path)
             thumbs.failed[key]=true
             mp.msg.verbose("No preview for "..tostring(key))
@@ -393,7 +426,8 @@ local function syncThumbs()
                 local last=thumbs.active[id]
                 if not last or last.key~=req.key or last.x~=req.x or last.y~=req.y
                     or last.w~=req.w or last.h~=req.h then
-                    cmd("overlay-add",id,req.x,req.y,t.path,0,"bgra",t.w,t.h,t.w*4,req.w,req.h)
+                    local offset=id==40 and t.plainOffset or 0
+                    cmd("overlay-add",id,req.x,req.y,t.path,offset,"bgra",t.w,t.h,t.w*4,req.w,req.h)
                     thumbs.active[id]=req
                 end
             end
@@ -479,12 +513,67 @@ local function togglePlay()
     else set("pause",not native("pause")) end
     flash("",native("pause") and "pause" or "play")
 end
+local function word(title, name)
+    return title:find("%f[%a]"..name.."%f[%A]") ~= nil
+end
+
+-- Only replace an automatically chosen partial track. Leave explicit choices,
+-- disabled subtitles, other languages and the user's secondary track alone.
+local function dialogueTrack(tracks, selected)
+    if not opts.preferEnglishDialogue then return selected end
+    local replace, best, score = false, nil, 0
+    local secondary=num("secondary-sid")
+    for _,track in ipairs(tracks) do
+        if track.type=="sub" and track.id~=secondary then
+            local name=(track.title or ""):lower()
+            local lang=(track.lang or ""):lower():match("^%a+")
+            local english=lang=="eng" or lang=="en" or word(name,"english")
+            local full=word(name,"full") or word(name,"dialogue") or word(name,"dialog")
+            local partial=not full and (track.forced or word(name,"forced") or word(name,"signs")
+                or word(name,"songs") or word(name,"lyrics"))
+            if track.id==selected then
+                replace=partial and (english or not lang or lang=="und" or lang=="zxx")
+            elseif english and not partial and not track.commentary and not word(name,"commentary") then
+                local rank=full and 3 or word(name,"english") and 2 or 1
+                if rank>score then best,score=track.id,rank end
+            end
+        end
+    end
+    return replace and best or selected
+end
+
+-- EIA-608 transmits a caption over many video frames. Preserve those frames
+-- during exact seeks and discard events from the previous playback position.
+local function captionCodecChanged()
+    if not s.loaded or not opts.repairClosedCaptions then return end
+    local cc=get("current-tracks/sub/codec")=="eia_608"
+    if cc and not s.ccOptions then
+        s.ccOptions={}
+        local overrides={
+            ["sub-clear-on-seek"]=true,
+            ["hr-seek-framedrop"]=false,
+            ["hr-seek-demuxer-offset"]=max(3,num("hr-seek-demuxer-offset",0)),
+        }
+        for key,value in pairs(overrides) do
+            local old=native(key)
+            if old~=nil and old~=value and set("file-local-options/"..key,value) then
+                s.ccOptions[key]={old=old,applied=value}
+            end
+        end
+    elseif not cc and s.ccOptions then
+        for key,value in pairs(s.ccOptions) do
+            if native(key)==value.applied then set("file-local-options/"..key,value.old) end
+        end
+        s.ccOptions=nil
+    end
+end
+
 local function captions()
     local first
     for _,t in ipairs(s.tracks) do if t.type=="sub" then first=t.id break end end
     if not first then return flash("No subtitles available") end
     local active=native("sub-visibility") and num("sid")
-    if not num("sid") then set("sid",first) end
+    if not num("sid") then set("sid",dialogueTrack(s.tracks,first)) end
     set("sub-visibility",not active)
     flash(active and "Captions off" or "Captions on","cc")
 end
@@ -537,7 +626,13 @@ local function jumpChapter(dir)
     if c then seek(c.time) flash(title(c,i+dir))
     elseif dir<0 then seek(0) end
 end
+-- A bitmap cover would obscure an ASS menu or the shortcut list.
+local function closeGrid()
+    if s.panel=="playlist" then s.panel=nil end
+    s.grid=0
+end
 local function menu(which,x,y)
+    if which then closeGrid() end
     s.rows=nil
     s.menu=which
     s.menuX,s.menuY=x,y
@@ -547,12 +642,17 @@ end
 local function panel(which)
     menu(nil)
     s.panel=which
-    s.offset=0
+    if which then s.offset=0 end
     if which=="chapters" then s.offset=max(0,chapterAt(s.time)-2)
-    elseif which=="playlist" then s.offset=max(0,num("playlist-pos",0)-1)
+    elseif which=="playlist" then
+        s.stats=false
+        s.gridFocus=num("playlist-pos",0)+1
+        s.gridCols=nil
+        s.gridKeyboard=false
     elseif which=="transcript" then s.linesAt=0 end
 end
 local function showStats(mode)
+    closeGrid()
     menu(nil)
     s.stats=s.stats~=mode and mode or false
     s.keyScroll=0
@@ -571,6 +671,17 @@ local function screenshot()
 end
 local function togglePanel(name) if s.panel==name then panel(nil) else panel(name) end end
 local function toggleMenu(name) if s.menu==name then menu(nil) else menu(name) end end
+local function gridMove(dx,dy)
+    local cols=s.gridCols or 1
+    s.gridFocus=clamp(s.gridFocus+dx+dy*cols,1,#s.playlist)
+    s.gridKeyboard=true
+    local row=floor((s.gridFocus-1)/cols)
+    s.offset=clamp(s.offset,row-(s.gridRows or 1)+1,row)
+end
+local function playCard(index)
+    panel(nil)
+    if index~=num("playlist-pos",0)+1 then cmd("playlist-play-index",index-1) end
+end
 local function nav(dir)
     if s.menu=="speed" then stepSpeed(-dir)
     elseif s.menu and s.rows then
@@ -578,6 +689,7 @@ local function nav(dir)
         s.focus=((s.focus or (dir>0 and 0 or 1))+dir-1)%max(1,count)+1
         s.page=clamp(s.page,s.focus-s.visibleRows,s.focus-1)
     elseif s.stats=="keys" then s.keyScroll=max(0,s.keyScroll+dir)
+    elseif s.panel=="playlist" then gridMove(0,dir)
     elseif s.panel then s.offset=max(0,s.offset+dir)
     else adjustVolume(-dir) end
 end
@@ -586,6 +698,7 @@ local function activate()
     elseif s.menu and s.rows then
         local row=s.rows[s.focus or (s.page+1)]
         if row then row.fn() end
+    elseif s.panel=="playlist" then playCard(s.gridFocus)
     else set("fullscreen",not native("fullscreen")) end
 end
 
@@ -627,7 +740,7 @@ action("down","Volume down / navigate down",{"DOWN"},function() nav(1) end,true)
 action("volume","Adjust volume",{},function() end)
 action("full","Toggle fullscreen",{"f"},function() set("fullscreen",not native("fullscreen")) end)
 action("pip","Miniplayer",{"i"},pip)
-action("theater","Toggle maximized window",{"t"},function()
+action("theater","Toggle theater mode",{"t"},function()
     set("fullscreen",false)
     set("window-maximized",not native("window-maximized"))
 end)
@@ -637,8 +750,8 @@ action("auto","Toggle autoplay",{"a"},autoplay)
 action("settings","Playback settings",{"g"},function() toggleMenu("settings") end)
 action("context","More options",{"MENU"},function() toggleMenu("context") end)
 action("chapters","In this video",{"h"},function() togglePanel("chapters") end)
-action("transcript","Transcript",{"v"},function() togglePanel("transcript") end)
-action("playlist","Playlist",{"p"},function() togglePanel("playlist") end)
+action("transcript","Transcript",{"V"},function() togglePanel("transcript") end)
+action("playlist","More videos",{"v","p"},function() togglePanel("playlist") end)
 action("stats","Stats for nerds",{"I"},function() showStats("stats") end)
 action("keys","Keyboard shortcuts",{"?"},function() showStats("keys") end)
 action("share","Copy URL or path",{"Ctrl+c"},function() share() end)
@@ -661,7 +774,11 @@ action("start","Beginning",{"HOME"},function() seek(0) end)
 action("end","End",{"END"},function() seek(s.duration) end)
 for _,pair in ipairs({{"LEFT",-opts.skipBy},{"RIGHT",opts.skipBy},{"j",-opts.skipByMore},{"l",opts.skipByMore}}) do
     local delta=pair[2]
-    action("skip"..pair[1],fmt("Seek %+g seconds",delta),{pair[1]},function() skip(delta) end,true)
+    local arrow=pair[1]=="LEFT" or pair[1]=="RIGHT"
+    action("skip"..pair[1],fmt("Seek %+g seconds",delta),{pair[1]},function()
+        if s.panel=="playlist" and arrow and not s.menu then gridMove(delta>0 and 1 or -1,0)
+        else skip(delta) end
+    end,true)
 end
 for i=0,9 do
     local fraction=i/10
@@ -700,10 +817,10 @@ local function readBindings()
         if id or (not ours and b.cmd~="ignore") then
             local name=keyName(key)
             if id and not key:find("MBTN") then
-                local hint=s.hints[id]
                 -- Prefer the controller's keyboard binding over media keys
                 -- such as NEXT, even when the latter has a shorter name.
                 local rank=(s.keys[command] and 0 or 100)+#name
+                if id=="playlist" and key=="v" then rank=0 end
                 if rank<(preferred[id] or math.huge) then s.hints[id],preferred[id]=name,rank end
             end
             local desc=s.actions[id] and s.actions[id].name or b.comment or b.cmd
@@ -981,24 +1098,106 @@ local function chapterLoop(index,t,stop)
         seek(t)
     end
 end
+-- Use the whole video as the backdrop. Rows scroll independently of the
+-- opening animation, so the selected card stays in view after a resize.
+local function drawGrid()
+    local count=#s.playlist
+    local cols=W>=880 and 3 or W>=545 and 2 or 1
+    local compact=H<340
+    local pad,gap=W>=880 and 24 or 14,16
+    local w=min((W-2*pad-(cols-1)*gap)/cols,(H-(compact and 108 or 145))*16/9)
+    local h=round(w*9/16)
+    local pitch=h+(compact and 66 or min(121,round(w*.3)))
+    local top=min(round(H*.317),H-h-(compact and 55 or 78))
+    local start=(W-cols*w-(cols-1)*gap)/2
+    local rows=math.ceil(count/cols)
+    local visible=max(1,floor((H-top-h-(compact and 32 or 63))/pitch)+1)
+    s.gridFocus=clamp(s.gridFocus or 1,1,max(1,count))
+    if s.gridCols~=cols or s.gridRows~=visible then
+        s.gridCols,s.gridRows=cols,visible
+        s.offset=floor((s.gridFocus-1)/cols)
+    end
+    s.offset=clamp(s.offset,0,max(0,rows-visible))
+    local progress=1-(1-s.grid)^3
+    local y0=round(top+(H-top+65)*(1-progress))
+    local open=s.panel=="playlist"
+    opacity=progress
+    -- A single feathered edge avoids seams between bands at fractional DPI.
+    box(0,0,W,H,0,black,.09)
+    local blur=round(H*.17)
+    local pad=blur*3
+    events[#events+1]=fmt("{\\an7\\pos(%d,%d)\\bord0\\shad0\\blur%d%s\\p1}m 0 0 l %d 0 %d %d 0 %d",
+        -pad,round(H*.36),blur,color(black,.925),W+2*pad,W+2*pad,H+pad,H+pad)
+    local cy=y0-(compact and 26 or 40)
+    local close=open and region("gridClose",W/2-22,cy-22,44,44,function() panel(nil) end,"Close","escape")
+    dot(W/2,cy,compact and 16 or 20,black,close and .72 or .45)
+    icon("down",W/2,cy,17)
+    if count==0 then label(W/2,y0+26,"Playlist is empty",16,5,true) end
+    local last=min(count,(s.offset+visible+1)*cols,s.offset*cols+19)
+    for j=s.offset*cols+1,last do
+        local slot=j-1-s.offset*cols
+        local x=round(start+(slot%cols)*(w+gap))
+        local y=y0+floor(slot/cols)*pitch
+        local item=s.playlist[j]
+        local active=j==num("playlist-pos",-1)+1
+        local over=open and y<H and region("entry"..j,x,y,w,pitch-10,function() playCard(j) end)
+        local focus=s.gridKeyboard and s.gridFocus==j or (not s.gridKeyboard and over)
+        if focus then box(x-3,y-3,w+6,h+6,11,white,.97) end
+        box(x,y,w,h,8,"191919")
+        local ready=playlistPreview(41+slot,item,x,y,w,h)
+        if not ready then icon("play",x+w/2,y+h/2,32,white,.55) end
+        local tile=thumbs.cache[item.cover]
+        local duration=active and s.duration or item.duration
+        if tile and tile.stamp then
+            local k=w/tile.w
+            local cx,cy=x+w-(8+tile.badge/2)*k,y+h-20*k
+            box(cx-tile.badge*k/2,cy-12*k,tile.badge*k,24*k,4*k,black,.82)
+            label(cx,cy,tile.stamp,16*k,5,true)
+        elseif not ready and duration and duration>0 then
+            local stamp=timecode(duration)
+            local tw=select(2,fit(stamp,13))+12
+            box(x+w-tw-7,y+h-26,tw,20,4,black,.82)
+            label(x+w-tw/2-7,y+h-16,stamp,13,5,true)
+        end
+        local name=clean(item.title or select(2,utils.split_path(item.filename)))
+        local size=compact and 13 or 16
+        local first=fit(name,size,w-6)
+        local ty=y+h+(compact and 12 or 19)
+        if not compact and first~=name then
+            local split=first:sub(1,-4):match("^.*%s()") or #first-2
+            label(x,ty,name:sub(1,split-1),size,4,true,white,1,true)
+            ty=ty+20
+            first=fit(name:sub(split),size,w-6)
+        end
+        label(x,ty,first,size,4,true,white,1,true)
+        local meta=fmt("%d of %d",j,count)
+        if active then
+            box(x,ty+18,6,6,3,red)
+            label(x+12,ty+21,"Now playing  ·  "..meta,13,4,true)
+        else
+            label(x,ty+21,meta,13,4,false,white,.72)
+        end
+    end
+    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.offset,visible,rows,"offset") end
+    opacity=1
+end
+
 local function drawPanel()
     local w=min(316,W-24)
     local x=W+12-(w+28)*s.dock
     local y=16
-    local playlist=s.panel=="playlist"
     local transcript=s.panel=="transcript"
     local chapters=s.panel=="chapters"
-    local header=playlist and 63 or 107
-    local covers=playlist and opts.thumbnails
-    local rh=(chapters or covers) and 72 or 48
+    local header=107
+    local rh=chapters and 72 or 48
     local h=H-32
     region("dock",x,y,w,h)
     box(x,y,w,h,14,"222222",.99)
-    label(x+17,y+28,playlist and "Playlist" or "In this video",19,4,true)
+    label(x+17,y+28,"In this video",19,4,true)
     region("xdock",x+w-44,y,44,55,function() panel(nil) end,"Close","escape")
     icon("close",x+w-22,y+28,19)
     box(x,y+56,w,1,0,white,.15)
-    if not playlist then
+    do
         for i,t in ipairs({{"timeline","Timeline"},{"chapters","Chapters"},{"transcript","Transcript"}}) do
             local width=(w-40)/3
             local left=x+12+(i-1)*(width+8)
@@ -1012,7 +1211,7 @@ local function drawPanel()
         s.lines=native("sub-lines",{})
         s.linesAt=now+1
     end
-    local list=playlist and s.playlist or transcript and s.lines or s.chapters
+    local list=transcript and s.lines or s.chapters
     local count=#list
     if s.panel=="timeline" then count=min(100,max(1,math.ceil(s.duration/30))) end
     local visible=min(19,max(1,floor((h-header-4)/rh)))
@@ -1029,12 +1228,8 @@ local function drawPanel()
         local j=i+s.offset
         local item=list[j]
         local cy=y+header+rh*(i-.5)
-        local text,time,active,sub
-        if playlist then
-            text=item.title or select(2,utils.split_path(item.filename))
-            active=item.playing or item.current
-            sub=tostring(j)
-        elseif transcript then
+        local text,time,active
+        if transcript then
             time=(item.start or 0)+num("sub-delay",0)
             text=item.text
             active=time<=s.time and s.time<(item["end"] or time+3)+num("sub-delay",0)
@@ -1048,27 +1243,10 @@ local function drawPanel()
             active=time<=s.time and s.time<time+step
         end
         local over=region("entry"..j,x,cy-rh/2,w-10,rh,function()
-            if playlist then cmd("playlist-play-index",j-1) else seek(time) end
+            seek(time)
         end)
         if active or over then box(x,cy-rh/2,w-11,rh,0,white,over and .15 or .1) end
-        if covers then
-            local left=x+33
-            label(x+16,cy,sub,11,5,true,active and "FFB34C" or white,.85)
-            box(left,cy-28,100,56,6,"141414")
-            if s.dock<1 or not playlistPreview(40+i,item,left,cy-28) then
-                icon("play",left+50,cy,16,white,.5)
-            end
-            local size=13
-            local name=clean(text)
-            local first=fit(name,size,w-160)
-            local ty=cy-(active and 9 or 0)
-            if first~=name then
-                local split=first:sub(1,-4):match("^.*%s()") or #first-2
-                label(x+145,ty-8,name:sub(1,split-1),size,4,true)
-                label(x+145,ty+8,fit(name:sub(split),size,w-160),size,4,true)
-            else label(x+145,ty,first,size,4,true) end
-            if active then label(x+145,cy+18,"Now playing",11,4,true,"FFB34C") end
-        elseif chapters then
+        if chapters then
             box(x+16,cy-28,100,56,6,"141414")
             if s.dock<1 or not preview(40+i,time,x+16,cy-28,100,56) then icon("play",x+66,cy,16,white,.5) end
             label(x+130,cy-13,fit(text,13,w-145),13,4,true)
@@ -1083,7 +1261,7 @@ local function drawPanel()
                 icon("loop",x+w-36,cy+13,20,s.loop==j and red or white)
             end
         else
-            label(x+13,cy,sub or timecode(time),12,4,true,"FFB34C")
+            label(x+13,cy,timecode(time),12,4,true,"FFB34C")
             local first=fit(text,13,w-94)
             if transcript and first~=clean(text) then
                 local split=first:sub(1,-4):match("^.*%s()") or #first-2
@@ -1118,9 +1296,16 @@ local function drawControls()
         box(W-104,21,14,2,1,white)
         topRight=W-140
     end
+    if #s.playlist>1 and W>465 then
+        dot(topRight,26,18,black,.48)
+        button("playlist","list",topRight,26,35,"More videos")
+        topRight=topRight-46
+    end
     if W>465 or fs then button("stats","info",topRight,26,38,"Stats for nerds") end
-    local size=W<700 and 16 or 20
-    label(24,32,fit(get("media-title",""),size,topRight-63),size,4,true,white,1,true)
+    if not s.stats then
+        local size=W<700 and 16 or 20
+        label(24,32,fit(get("media-title",""),size,topRight-63),size,4,true,white,1,true)
+    end
 
     local playing=not native("pause")
     local ended=native("eof-reached")
@@ -1152,20 +1337,26 @@ local function drawControls()
         dot(s.slider+length*value,y,6*s.vol,white)
         region("volume",s.slider,y-20,ext,40,nil,round(level).."%","volume")
     end
-    local right={"full","settings"}
-    if W>420 then right[3]="cc" end
+    local right={"full"}
+    if not fs and W>=680 then right[#right+1]="theater" end
+    right[#right+1]="settings"
+    if W>420 then right[#right+1]="cc" end
     if W>565 then right[#right+1]="auto" end
-    if not fs and W>=835 then right[#right+1]="theater" end
     -- Keep 28 units at both ends, including when the 38-wide toggle is first.
     local first=W-40-48*(#right-1)
     local left=first-28
     box(left,y-20,W-left-12,40,20,black,pillOpacity)
     for i,id in ipairs(right) do
         local cx=W-40-(i-1)*48
-        local ico=({full=fs and "exit" or "full",settings="gear",theater="screen"})[id] or id
-        local tip=({full=fs and "Exit full screen" or "Full screen",settings="Settings",theater="Theater mode",
+        local ico=({full=fs and "exit" or "full",settings="gear"})[id] or id
+        local tip=({full=fs and "Exit full screen" or "Full screen",settings="Settings",
+            theater=native("window-maximized") and "Exit theater mode" or "Theater mode",
             cc="Subtitles/CC",auto="Autoplay is "..(get("keep-open")=="always" and "off" or "on")})[id]
         button(id,ico,cx,y,40,tip)
+        if id=="settings" and num("height",0)>=720 then
+            box(cx+6,y-12,14,9,2,red)
+            label(cx+13,y-7.5,num("height",0)>=2160 and "4K" or "HD",7,5,true)
+        end
         if id=="cc" and num("sid") and native("sub-visibility") then box(cx-10,y+12,20,2,1,red) end
     end
     x=x+28+ext
@@ -1191,7 +1382,7 @@ local function drawControls()
     end
     if x<mid-20 and mid+20<left then
         dot(mid,y,20,black,.27)
-        button("playlist","up",mid,y,38,"Playlist")
+        button("playlist","up",mid,y,38,"More videos")
     end
     if not s.menu and s.seek<.2 and H>=325 then
         local tools={{"loop","loop","Loop video"},{"shot","camera","Save screenshot"},{"transcript","text","Transcript"},
@@ -1364,6 +1555,7 @@ local function dragMove(r)
     elseif r.scroll then
         local b=r.scroll
         s[b.kind]=round(clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count)
+        if b.kind=="offset" and s.panel=="playlist" then s.gridFocus=s.offset*s.gridCols+1 end
     elseif r.id=="video" and not r.fast and (abs(X-r.x)>5 or abs(Y-r.y)>5) then
         s.drag=nil
         if builtinDrag and not native("fullscreen") and native("window-dragging") then cmd("begin-vo-dragging") end
@@ -1371,6 +1563,7 @@ local function dragMove(r)
 end
 local function move()
     s.mx,s.my=mp.get_mouse_pos()
+    s.gridKeyboard=false
     wake()
     if not W then return end
     pointer()
@@ -1434,6 +1627,10 @@ local function wheel(dir)
         s.focus=nil
         s.page=max(0,s.page-dir)
     elseif s.stats=="keys" and inside(10,10,min(W-20,560),H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
+    elseif s.panel=="playlist" then
+        s.gridKeyboard=false
+        s.offset=clamp(s.offset-dir,0,max(0,math.ceil(#s.playlist/(s.gridCols or 1))-(s.gridRows or 1)))
+        s.gridFocus=s.offset*(s.gridCols or 1)+1
     elseif s.panel and X>W-344 then s.offset=max(0,s.offset-dir)
     elseif r and r.id=="seek" then skip(dir*opts.skipBy)
     else adjustVolume(dir) end
@@ -1510,10 +1707,12 @@ local function render()
     s.refresh=now+.12
     s.fade=animate(s.fade,visible,dt,.18)
     liftCaptions(s.fade>.4 and not s.panel)
-    s.dock=animate(s.dock,s.panel,dt,.2)
+    local side=s.panel and s.panel~="playlist"
+    s.grid=side and 0 or animate(s.grid,s.panel=="playlist",dt,s.panel and .32 or .23)
+    s.dock=animate(s.dock,side,dt,.2)
     -- Reconfiguring the video scaler every animation frame can block the
     -- VO on high-quality profiles. Slide the panel over one stable resize.
-    if s.panel then setMargin(min(.66,344/W))
+    if side then setMargin(min(.66,344/W))
     elseif s.margin then setMargin(0) s.margin=nil end
     s.spin=animate(s.spin,s.menu=="settings",dt,.2)
     s.seek=animate(s.seek,(inside(6,H-72,W-12,24) and not s.menu) or drag=="seek",dt,.12)
@@ -1521,7 +1720,7 @@ local function render()
     if (s.fade>0 or s.stats or s.panel) and now>=(s.readKeys or 0) then readBindings() end
     if s.skip and now-s.skip.at>=.8 then s.skip=nil end
     local skipping=s.skip~=nil
-    if s.fade>0 and not s.panel then
+    if s.fade>0 and not s.panel and s.grid==0 then
         opacity=s.fade
         for i=0,15 do
             box(0,H-(i+1)*9,W,9,0,black,.10*(1-i/16)^2)
@@ -1536,7 +1735,7 @@ local function render()
         drawTimeline(false)
     elseif skipping and not s.panel then opacity=1 drawTimeline(true) end
     opacity=1
-    if s.panel then drawPanel() end
+    if s.grid>0 then drawGrid() elseif side then drawPanel() end
     if s.stats then drawStats() end
     if s.menu then drawMenu() end
     local id=hot and hot.id
@@ -1561,12 +1760,20 @@ local function cleanup()
     s.loaded,s.menu,s.panel,s.loop,s.skip,s.flash,s.lines,s.source=nil,nil,nil,nil,nil,nil,nil,nil
     s.ranges,s.readCache={},0
     s.wasLower=nil
+    s.grid,s.dock=0,0
+    s.ccOptions=nil -- mpv resets file-local options at end-file.
     overlay:remove()
     overlay.data=""
     hits={}
 end
 mp.register_event("file-loaded",function()
     s.loaded=true
+    local sid=num("sid")
+    if sid and get("file-local-options/sid")=="auto" then
+        local preferred=dialogueTrack(native("track-list",{}),sid)
+        if preferred~=sid then set("file-local-options/sid",preferred) end
+    end
+    captionCodecChanged()
     s.history,s.nextSample={{},{},{}},0
     s.duration,s.time=num("duration",0),num("time-pos",0)
     local path=get("path","")
@@ -1584,6 +1791,8 @@ mp.register_event("shutdown",function()
     cleanup()
 end)
 mp.observe_property("pause","bool",wake)
+mp.observe_property("current-tracks/sub/codec","string",captionCodecChanged)
+mp.observe_property("sid","string",function() s.linesAt=0 end)
 mp.observe_property("chapter-list","native",function(_,v) s.chapters=v or {} end)
 mp.observe_property("playlist","native",function(_,v) s.playlist=v or {} end)
 mp.observe_property("track-list","native",function(_,v) s.tracks=v or {} end)

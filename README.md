@@ -1,10 +1,10 @@
 # mpv YouTube Layout
 
-A YouTube-style controller for mpv with seek previews, playlist thumbnails, a speed slider and a floating miniplayer. The icons and preview decoder are built into one Lua script.
+A YouTube-style controller for mpv with a slide-up playlist, seek previews, a speed slider and a floating miniplayer. The icons, preview decoder and caption fixes are built into one Lua script.
 
 **[Download the install ZIP](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip)** · [Lua only](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) · [Release notes](https://github.com/Camren584/mpv-youtube-layout/releases/latest) · [Install](#install) · [Shortcuts](#playback) · [Options](#options)
 
-![Fullscreen player with the expanded volume slider and M shortcut](docs/player.jpg)
+![Windowed player with the expanded volume slider, theater mode and fullscreen controls](docs/player.jpg)
 
 [Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
 
@@ -32,7 +32,7 @@ If you start mpv with a custom configuration directory, use that directory inste
 
 - **Fresh install** — Copy `mpv.conf`, `scripts` and `script-opts` from the extracted ZIP directly into the empty configuration folder.
 - **Existing mpv setup** — Copy only [mpv-youtube-layout.lua](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) into `scripts`. Create that subfolder if needed. Set `osc=no` in your active `mpv.conf`. Keep the rest of your configuration.
-- **Upgrading** — Replace only the controller file. Move any older controller and legacy thumbnail server outside `scripts` to avoid duplicate controls. If you customized an earlier options file, rename it to `script-opts/mpv-youtube-layout.conf`. Playlist helpers such as `autoload.lua` can stay.
+- **Upgrading** — Replace only the controller file. Move any older controller, legacy thumbnail server and standalone `prefer-english-dialogue.lua` outside `scripts` to avoid duplicates. If you customized an earlier options file, rename it to `script-opts/mpv-youtube-layout.conf`. Playlist helpers such as `autoload.lua` can stay.
 
 The [starter configuration](mpv.conf.example) uses these settings.
 
@@ -67,7 +67,7 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 | Temporary 2× speed | Hold Space or hold the left mouse button during playback |
 | Fullscreen | Double-click the video or press F |
 | Floating miniplayer | I toggles the always-on-top window |
-| Maximize or restore | T |
+| Theater mode (maximize or restore the window) | T or the screen with two chevrons |
 | Seek 5 seconds | Left or Right arrow, or scroll on the timeline |
 | Seek 10 seconds | J or L |
 | Seek by percentage | 0 through 9 for 0% through 90% |
@@ -81,7 +81,8 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 | Toggle captions | C |
 | Toggle file loop or playlist autoplay | R or A |
 | Open settings | G or the gear |
-| Browse chapters, transcript or playlist | H, V or P |
+| More videos (playlist) | V or P |
+| Browse chapters or transcript | H or Shift+V |
 | Copy path or URL | Ctrl+C, or Ctrl+Shift+C to include the time |
 | Screenshot | S |
 | Stats for nerds or keyboard shortcuts | Shift+I or ? |
@@ -91,7 +92,13 @@ Drag the red timeline handle to preview a position and release to seek. Pull upw
 
 When paused, the controls fade after three seconds of inactivity, even if the pointer rests on a button. Move the mouse to bring them back. Open menus, panels and active drags stay visible.
 
-In a playlist, hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Press **P** to see the playlist with thumbnails for local videos. Very narrow windows omit the paired buttons.
+### More videos
+
+Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Scroll by row with the wheel, click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
+
+![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg)
+
+The grid adapts from three columns to one as the window narrows. It uses your mpv playlist, including files added by playlist helpers. Hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Very narrow windows omit the paired buttons.
 
 ### Settings and captions
 
@@ -100,7 +107,9 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 - **Playback speed** — Drag from 0.25× to 3×. The minus and plus buttons, wheel and Up/Down keys adjust by 0.05×. Presets apply immediately. Choose **1.0** to reset, then use the back arrow or Enter to return to Settings.
 - **Volume boost** — Replaces Voice boost. Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Drag, scroll or use Up/Down outside the menu. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
 - **Stable volume** — Smooths changes in loudness with FFmpeg’s `dynaudnorm` audio filter. Select an audio track first. The filter must be available in your mpv build.
-- **Transcript** — Press **V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
+- **English dialogue** — When mpv automatically picks an English or unlabelled partial track such as **Signs/Songs**, the controller looks for full English subtitles. It respects explicit track choices and disabled subtitles. Use **Settings → Subtitles/CC** to switch tracks, or set `preferEnglishDialogue=no` to keep mpv’s automatic choice.
+- **Closed captions** — With an EIA-608 track selected, the controller clears old captions on seeks and decodes a short lead-in to rebuild the caption text. Exact seeks may take longer on these files. Set `repairClosedCaptions=no` to opt out. Missing data in the source and text burned into the picture cannot be repaired this way.
+- **Transcript** — Press **Shift+V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
 - **Sleep timer** — Pauses playback after the chosen interval.
 
 ## Media and platform support
@@ -133,6 +142,8 @@ pipAllWorkspaces=yes
 thumbnails=yes
 thumbnailSize=360
 networkPreviews=no
+preferEnglishDialogue=yes
+repairClosedCaptions=yes
 font=Arial
 # ASS colors use BBGGRR order
 seekbarFgColor=3300FF
@@ -147,7 +158,10 @@ From the repository root, run the following commands with mpv on PATH. Use a fre
 ```sh
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
 mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=mpv-youtube-layout.lua --script=tests/controls.lua sample.mp4
+mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
+
+The last command checks track selection with temporary in-memory subtitles. To check caption recovery, open a video with an EIA-608 track, seek back and forth across a dialogue line, and compare the result with uninterrupted playback.
 
 ## Credits
 

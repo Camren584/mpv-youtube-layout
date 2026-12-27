@@ -44,7 +44,7 @@ local tasks={
     function()
         expect("time-pos",mp.get_property_number("duration")*.525,.25)
         expect("pause",true)
-        move(1192,692)
+        move(1144,692)
     end,
     function() click() end,
     function() move(1100,577) end,
@@ -94,7 +94,15 @@ local tasks={
         mp.set_property_native("pause",true)
         mp.commandv("loadfile",mp.get_property("path"),"append")
     end,
-    function() expect("playlist-count",2) move(136,692) end,
+    function() expect("playlist-count",2) key("v") end,
+    function() expect("video-margin-ratio-right",0,.01) key("RIGHT") end,
+    function() key("ENTER") end,
+    function() end,
+    function() expect("playlist-pos",1) key("p") end,
+    function() move(220,330) end,
+    function() click() end,
+    function() end,
+    function() expect("playlist-pos",0) move(136,692) end,
     function() click() end,
     function() end,
     function() expect("playlist-pos",1) move(88,692) end,
