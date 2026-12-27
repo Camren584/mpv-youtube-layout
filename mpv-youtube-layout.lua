@@ -608,7 +608,7 @@ local function share(when)
     end
     copy(path)
 end
-local captionLead=5
+local captionLead,captionStartupLead=5,8
 local prepareCaptionSeek
 local function exactSeek(t,mode)
     -- A user can skip immediately, before the first in-band caption arrives.
@@ -686,21 +686,28 @@ end
 
 -- EIA-608 transmits a caption over many video frames. Preserve those frames
 -- during exact seeks and discard events from the previous playback position.
+local function applyCaptionOption(key,value)
+    local current=native(key)
+    local saved=s.ccOptions[key]
+    if current==nil or current==value or (saved and current~=saved.applied) then return end
+    if set("file-local-options/"..key,value) then
+        saved=saved or {old=current}
+        saved.applied=value
+        s.ccOptions[key]=saved
+    end
+end
 local function captionProtection(enabled)
-    if enabled and not s.ccOptions then
-        s.ccOptions={}
-        local overrides={
-            ["sub-clear-on-seek"]=true,
-            ["hr-seek-framedrop"]=false,
-            ["hr-seek-demuxer-offset"]=max(captionLead,num("hr-seek-demuxer-offset",0)),
-        }
-        for key,value in pairs(overrides) do
-            local old=native(key)
-            if old~=nil and old~=value and set("file-local-options/"..key,value) then
-                s.ccOptions[key]={old=old,applied=value}
-            end
-        end
-    elseif not enabled and s.ccOptions then
+    if enabled then
+        s.ccOptions=s.ccOptions or {}
+        applyCaptionOption("sub-clear-on-seek",true)
+        applyCaptionOption("hr-seek-framedrop",false)
+        -- Discovering the track costs some of the initial lead-in. Once the
+        -- decoder is ready, shorten subsequent seeks to the normal minimum.
+        local key="hr-seek-demuxer-offset"
+        local saved=s.ccOptions[key]
+        local baseline=saved and saved.old or num(key,0)
+        applyCaptionOption(key,max(baseline,s.ccPending and captionStartupLead or captionLead))
+    elseif s.ccOptions then
         for key,value in pairs(s.ccOptions) do
             if native(key)==value.applied then set("file-local-options/"..key,value.old) end
         end
@@ -742,12 +749,24 @@ mp.register_event("playback-restart",function()
     captionCodecChanged()
 end)
 
+local function selectSubtitle(id)
+    local changed=num("sid")~=id
+    if not set("sid",id) then return end
+    -- Selecting a new in-band decoder mid-line misses the earlier packets.
+    -- Rebuild at the current frame only when switching into local EIA-608.
+    if changed and opts.repairClosedCaptions and get("current-tracks/sub/codec")=="eia_608"
+        and native("seekable") and not native("demuxer-via-network")
+        and not native("eof-reached") and num("time-pos",0)>0 then
+        captionProtection(true)
+        cmd("seek",0,"relative+exact")
+    end
+end
 local function captions()
     local first
     for _,t in ipairs(s.tracks) do if t.type=="sub" then first=t.id break end end
     if not first then return flash("No subtitles available") end
     local active=native("sub-visibility") and num("sid")
-    if not num("sid") then set("sid",dialogueTrack(s.tracks,first)) end
+    if not num("sid") then selectSubtitle(dialogueTrack(s.tracks,first)) end
     set("sub-visibility",not active)
     flash(active and "Captions off" or "Captions on","cc")
 end
@@ -1146,8 +1165,10 @@ local function menuRows()
         for _,t in ipairs(s.tracks) do
             if t.type==m then
                 choice(trackName(t).."   ·   "..t.id,t.selected and (not sub or native("sub-visibility")),function()
-                    set(sub and "sid" or "aid",t.id)
-                    if sub then set("sub-visibility",true) end
+                    if sub then
+                        selectSubtitle(t.id)
+                        set("sub-visibility",true)
+                    else set("aid",t.id) end
                 end)
             end
         end

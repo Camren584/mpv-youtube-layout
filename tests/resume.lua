@@ -1,6 +1,7 @@
 -- Start inside a known EIA-608 dialogue line, away from its boundaries.
 -- Compare the first paused frame with playing through it from ten seconds
--- earlier. No video, captions or timestamps are written to disk.
+-- earlier. Then check an exact seek and late track selection from the OSC.
+-- No video, captions or timestamps are written to disk.
 local phase="open"
 local target,initial
 local function finish(ok,message)
@@ -22,6 +23,33 @@ mp.register_event("playback-restart",function()
     elseif phase=="rewind" then
         phase="play"
         mp.set_property_native("pause",false)
+    elseif phase=="seek" then
+        if mp.get_property("sub-text","")~=initial then
+            return finish(false,"Exact seek differs from uninterrupted playback")
+        end
+        -- C selects the first track when none is selected. Only exercise
+        -- that shortcut if it will reselect the same embedded captions.
+        for _,track in ipairs(mp.get_property_native("track-list",{})) do
+            if track.type=="sub" then
+                if not track.selected then return finish(true,"Resume and exact seek match (multiple tracks)") end
+                break
+            end
+        end
+        phase="off"
+        mp.set_property("sid","no")
+        mp.add_timeout(.15,function()
+            if mp.get_property("sid")~="no" then return finish(false,"Could not deselect captions") end
+            phase="reselect"
+            mp.commandv("keypress","c")
+        end)
+    elseif phase=="reselect" then
+        if not mp.get_property_native("pause") or math.abs(mp.get_property_number("time-pos",0)-target)>.05 then
+            return finish(false,"Enabling captions moved playback")
+        end
+        if mp.get_property("sub-text","")~=initial then
+            return finish(false,"Reselected caption differs from uninterrupted playback")
+        end
+        finish(true,"Resume, exact seek and late caption selection match uninterrupted playback")
     end
 end)
 
@@ -32,6 +60,8 @@ mp.observe_property("time-pos","number",function(_,time)
         return finish(false,"Choose a position with active EIA-608 dialogue")
     end
     if initial~=reference then return finish(false,"First caption differs from uninterrupted playback") end
-    finish(true,"First caption matches uninterrupted playback")
+    phase="seek"
+    mp.set_property_native("pause",true)
+    mp.commandv("seek",target,"absolute+exact")
 end)
 mp.add_timeout(30,function() finish(false,"Playback timed out") end)
