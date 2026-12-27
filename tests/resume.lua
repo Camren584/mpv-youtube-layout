@@ -49,7 +49,23 @@ mp.register_event("playback-restart",function()
         if mp.get_property("sub-text","")~=initial then
             return finish(false,"Reselected caption differs from uninterrupted playback")
         end
-        finish(true,"Resume, exact seek and late caption selection match uninterrupted playback")
+        if target<6 then return finish(true,"Resume, exact seek and late selection match") end
+        -- Reverse direction during a skip. Ignore an intermediate restart
+        -- and verify the final position and complete caption after settling.
+        phase="burst"
+        mp.commandv("keypress","LEFT")
+        mp.add_timeout(.04,function() mp.commandv("keypress","RIGHT") end)
+        local function checkBurst()
+            if mp.get_property_native("seeking") then return mp.add_timeout(.1,checkBurst) end
+            if math.abs(mp.get_property_number("time-pos",0)-target)>.1 then
+                return finish(false,"Repeated skips lost the requested position")
+            end
+            if mp.get_property("sub-text","")~=initial then
+                return finish(false,"Repeated skips changed the caption")
+            end
+            finish(true,"Resume, exact seek, late selection and repeated skips match uninterrupted playback")
+        end
+        mp.add_timeout(.55,checkBurst)
     end
 end)
 

@@ -72,12 +72,14 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 | Seek 10 seconds | J or L |
 | Seek by percentage | 0 through 9 for 0% through 90% |
 | Jump to start or end | Home or End |
-| Previous or next chapter | Ctrl+Left or Ctrl+Right |
+| Previous or next chapter | `[` or `]` (also Ctrl+Left or Ctrl+Right) |
 | Previous or next video | The paired playlist buttons, Shift+P or Shift+N |
 | Previous or next frame | Comma or period |
 | Adjust playback speed | < or > for 0.25× steps, or Settings → Playback speed |
 | Mute or unmute | M or click the speaker |
 | Change volume | Up or Down, scroll on the speaker, or drag its expanded slider |
+| Move audio earlier or later by 100 ms | Hold Ctrl and press minus or plus |
+| Reset audio delay to zero | Ctrl+0 |
 | Toggle captions | C |
 | Toggle file loop or playlist autoplay | R or A |
 | Open settings | G or the gear |
@@ -89,6 +91,10 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 | Close an overlay or leave fullscreen | Esc |
 
 Drag the red timeline handle to preview a position and release to seek. Pull upward during the drag for ten times finer horizontal control. Repeated skips in the same direction accumulate in a red badge. Click the time display to toggle remaining time. Drag on empty video to move a window.
+
+Press the square bracket keys beside P without Shift to move between chapters. This replaces mpv’s bracket speed bindings. Use `<` and `>` or the speed slider for playback speed. In a shortcut such as Ctrl+Right, hold Ctrl and press the right arrow.
+
+**A/V delay** is the manual audio offset. A positive value plays the sound later. For example, 1800 ms means the sound is delayed by 1.8 seconds. Press Ctrl+0 to clear it, or hold Ctrl and tap minus to reduce it in 100 ms steps. On a US keyboard, Ctrl+Shift+= increases it. These adjustments leave caption timing alone.
 
 When paused, the controls fade after three seconds of inactivity, even if the pointer rests on a button. Move the mouse to bring them back. Open menus, panels and active drags stay visible.
 
@@ -110,7 +116,8 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 - **Volume boost** — Replaces Voice boost. Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Drag, scroll or use Up/Down outside the menu. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
 - **Stable volume** — Smooths changes in loudness with FFmpeg’s `dynaudnorm` audio filter. Select an audio track first. The filter must be available in your mpv build.
 - **English dialogue** — When mpv automatically picks an English or unlabelled partial track such as **Signs/Songs**, the controller looks for full English subtitles. It respects explicit track choices and disabled subtitles. Use **Settings → Subtitles/CC** to switch tracks, or set `preferEnglishDialogue=no` to keep mpv’s automatic choice.
-- **Closed captions** — mpv can discover EIA-608 captions only after it starts decoding video. When resuming a seekable local video without a separate subtitle track, the controller requests an eight-second lead-in so mpv can discover the track and rebuild the first line. If mpv finds no active EIA-608 track, the controller restores your normal seek settings. With EIA-608 active, it clears stale captions and uses a five-second lead-in for subsequent exact seeks. Longer custom settings are preserved. Selecting a previously inactive EIA-608 track with **C** or **Subtitles/CC** also rebuilds the current line locally. These operations can take a little longer. Set `repairClosedCaptions=no` to opt out. This cannot restore data missing from the source or change text burned into the picture.
+- **Closed captions** — On resume, the controller checks a small sample of a local MP4 for embedded caption packets. When detected, mpv can prepare the EIA-608 track before decoding the video and use a five-second lead-in. If the track still needs to be discovered, the controller keeps the eight-second fallback on seekable local videos without a separate subtitle track. It restores normal seek settings if no EIA-608 track is active.
+- **Seeking with captions** — Exact seeks keep five seconds of earlier video to rebuild the caption. Longer custom settings are preserved. The first skip takes effect immediately. Rapid repeats are grouped so the decoder can go directly to the new position. Selecting a previously inactive EIA-608 track with **C** or **Subtitles/CC** also rebuilds the current line locally. Set `repairClosedCaptions=no` to opt out. The repair cannot restore data missing from the source or change text burned into the picture.
 - **Transcript** — Press **Shift+V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
 - **Sleep timer** — Pauses playback after the chosen interval.
 - **[Quality](docs/quality.jpg)** — Switches among the video tracks mpv has loaded. A label such as **1080p60** means 1080 lines at about 60 frames per second. **Auto** returns to mpv’s default track selection for this file. It does not adapt the bitrate as network speed changes. With one video track, the menu shows **Only quality available**. The controller cannot add missing resolutions or fetch other versions of a stream.

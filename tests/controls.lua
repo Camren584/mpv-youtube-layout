@@ -26,6 +26,19 @@ local tasks={
     function() expect("time-pos",5,.25) key("l") end,
     function() expect("time-pos",15,.25) key("j") end,
     function() expect("time-pos",5,.25) key("Ctrl+RIGHT") end,
+    function() expect("time-pos",12,.25) key("[") end,
+    function() expect("time-pos",0,.25) key("]") end,
+    function() expect("time-pos",12,.25) key("Ctrl+LEFT") end,
+    function() expect("time-pos",0,.25) key("]") end,
+    function()
+        expect("time-pos",12,.25)
+        mp.set_property_number("audio-delay",1.8)
+        key("Ctrl+-")
+    end,
+    function() expect("audio-delay",1.7,.001) key("Ctrl+0") end,
+    function() expect("audio-delay",0,.001) key("Ctrl++") end,
+    function() expect("audio-delay",.1,.001) key("Ctrl+0") end,
+    function() expect("audio-delay",0,.001) end,
     function() expect("time-pos",12,.25) key("5") end,
     function() expect("time-pos",mp.get_property_number("duration")/2,.25) key("m") end,
     function() expect("mute",true) key("DOWN") end,

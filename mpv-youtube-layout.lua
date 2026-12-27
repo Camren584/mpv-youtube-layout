@@ -450,7 +450,7 @@ end
 -- preload window smaller than the cache to allow for manual jumps.
 local function preloadCovers()
     if not opts.preloadThumbnails or not opts.thumbnails or not tmp or #s.playlist<2
-        or thumbs.job or (thumbs.worker and thumbs.worker.key) then return end
+        or thumbs.job or (thumbs.worker and thumbs.worker.key) or native("seeking") then return end
     local cols=gridColumns()
     local row=s.panel=="playlist" and floor(s.offset) or floor(num("playlist-pos",0)/cols)
     local anchor=clamp(row*cols+1,1,#s.playlist)
@@ -610,21 +610,43 @@ local function share(when)
 end
 local captionLead,captionStartupLead=5,8
 local prepareCaptionSeek
+local function cancelSkip()
+    if s.pendingSkip then s.pendingSkip:kill() s.pendingSkip=nil end
+    s.skip=nil
+end
 local function exactSeek(t,mode)
     -- A user can skip immediately, before the first in-band caption arrives.
     if s.loaded and s.time<captionLead and not s.ccOptions then prepareCaptionSeek() end
     cmd("seek",t,mode)
 end
 local function seek(t)
+    cancelSkip()
     if s.duration>0 then exactSeek(clamp(t,0,s.duration),"absolute+exact") end
 end
 local function skip(delta)
-    if not native("seekable") then return flash("Seeking unavailable") end
+    if not s.loaded or not native("seekable") then return flash("Seeking unavailable") end
     local t=clock()
     local prev=s.skip
     local n=prev and prev.amount*delta>0 and t-prev.at<.65 and prev.amount or 0
-    s.skip={amount=n+delta,at=t}
-    exactSeek(delta,"relative+exact")
+    -- Send the first skip immediately. During a burst, avoid restarting a
+    -- costly caption rebuild for each key repeat. Bound the wait for holds.
+    local combine=prev and (s.pendingSkip or
+        (s.ccOptions and t-prev.at<.18 and s.duration>0 and native("seeking")))
+    local base=combine and prev.target or num("time-pos",s.time)
+    local target=clamp(base+delta,0,s.duration)
+    local since=combine and prev.since or t
+    cancelSkip()
+    s.skip={amount=n+delta,at=t,target=target,since=since}
+    if combine and t-since<.45 then
+        s.pendingSkip=mp.add_timeout(.065,function()
+            s.pendingSkip=nil
+            exactSeek(target,"absolute+exact")
+        end)
+    else
+        s.skip.since=t
+        if combine then exactSeek(target,"absolute+exact")
+        else exactSeek(delta,"relative+exact") end
+    end
 end
 local function volumeLimit()
     return min(s.previousMax and 200 or 100,num("volume-max",100))
@@ -706,7 +728,7 @@ local function captionProtection(enabled)
         local key="hr-seek-demuxer-offset"
         local saved=s.ccOptions[key]
         local baseline=saved and saved.old or num(key,0)
-        applyCaptionOption(key,max(baseline,s.ccPending and captionStartupLead or captionLead))
+        applyCaptionOption(key,max(baseline,s.ccPending or captionLead))
     elseif s.ccOptions then
         for key,value in pairs(s.ccOptions) do
             if native(key)==value.applied then set("file-local-options/"..key,value.old) end
@@ -714,6 +736,45 @@ local function captionProtection(enabled)
         s.ccOptions=nil
     end
 end
+
+-- Check a bounded sample of a local MP4 before mpv creates its tracks.
+-- A positive ATSC identifier lets mpv select the CC decoder from frame one.
+-- Never infer the absence of captions from a missing marker.
+local function hasCaptionPackets(file)
+    for i=1,12 do
+        local header=file:read(8)
+        if not header or #header<8 then return false end
+        local box=header:sub(5)
+        if i==1 and box~="ftyp" then return false end
+        local a,b,c,d=header:byte(1,4)
+        local size=((a*256+b)*256+c)*256+d
+        if size<8 then return false end
+        if box=="mdat" then
+            local data=file:read(min(size-8,65536))
+            return data and data:find("\181\000\049GA94\003",1,true)
+        end
+        if not file:seek("cur",size-8) then return false end
+    end
+end
+local function resuming()
+    local start=get("start","none")
+    return start~="none" and tonumber(start)~=0
+end
+mp.add_hook("on_load",50,function()
+    if not opts.repairClosedCaptions or not resuming()
+        or native("sub-create-cc-track")~=false or native("option-info/sub-create-cc-track/set-from-commandline")
+        or native("option-info/sub-create-cc-track/set-locally")
+        or get("file-local-options/sid")=="no" or get("file-local-options/vid")=="no" then return end
+    local path=get("path","")
+    if not path:lower():match("%.mp4$") or path:find("://",1,true) or path:match("^[/\\][/\\]") then return end
+    local info=utils.file_info(path)
+    if not info or not info.is_file then return end
+    local file=io.open(path,"rb")
+    if not file then return end
+    local found=hasCaptionPackets(file)
+    file:close()
+    if found then set("file-local-options/sub-create-cc-track",true) end
+end)
 
 -- mpv can discover EIA-608 inside decoded video frames, after the initial
 -- seek has already started. Protect that seek before selecting the tracks.
@@ -729,7 +790,7 @@ prepareCaptionSeek=function()
         end
     end
     if video and (cc or not other) then
-        s.ccPending=true
+        s.ccPending=cc and captionLead or captionStartupLead
         captionProtection(true)
     end
 end
@@ -740,8 +801,7 @@ local function captionCodecChanged()
     captionProtection(codec=="eia_608")
 end
 mp.add_hook("on_preloaded",50,function()
-    local start=get("start","none")
-    if start~="none" and tonumber(start)~=0 then prepareCaptionSeek() end
+    if resuming() then prepareCaptionSeek() end
 end)
 mp.register_event("playback-restart",function()
     if not s.ccPending then return end
@@ -814,10 +874,12 @@ local function autoplay()
     flash(on and "Autoplay on" or "Autoplay off")
 end
 local function jumpChapter(dir)
-    local i=chapterAt(s.time)
+    if #s.chapters==0 then return flash("No chapters available") end
+    local i=chapterAt(num("time-pos",s.time))
     local c=s.chapters[i+dir]
     if c then seek(c.time) flash(title(c,i+dir))
-    elseif dir<0 then seek(0) end
+    elseif dir<0 then seek(0)
+    else flash("Last chapter") end
 end
 -- A bitmap cover would obscure an ASS menu or the shortcut list.
 local function closeGrid()
@@ -932,6 +994,9 @@ end)
 action("up","Volume up / navigate up",{"UP"},function() nav(-1) end,true)
 action("down","Volume down / navigate down",{"DOWN"},function() nav(1) end,true)
 action("volume","Adjust volume",{},function() end)
+action("sync","Reset audio delay",{"Ctrl+0"},function()
+    if set("audio-delay",0) then mp.osd_message("A/V delay  0 ms") end
+end)
 action("full","Toggle fullscreen",{"f"},function() set("fullscreen",not native("fullscreen")) end)
 action("pip","Miniplayer",{"i"},pip)
 action("theater","Toggle theater mode",{"t"},function()
@@ -958,8 +1023,8 @@ action("prev","Previous video",{"P"},function()
     if num("playlist-pos",0)>0 then cmd("playlist-prev","weak") else seek(0) end
 end)
 action("next","Next video",{"N"},function() cmd("playlist-next","weak") end)
-action("prior","Previous chapter",{"Ctrl+LEFT"},function() jumpChapter(-1) end,true)
-action("following","Next chapter",{"Ctrl+RIGHT"},function() jumpChapter(1) end,true)
+action("prior","Previous chapter",{"Ctrl+LEFT","["},function() jumpChapter(-1) end,true)
+action("following","Next chapter",{"Ctrl+RIGHT","]"},function() jumpChapter(1) end,true)
 action("slower","Decrease playback speed",{"<"},function() speed(num("speed",1)-.25) end,true)
 action("faster","Increase playback speed",{">"},function() speed(num("speed",1)+.25) end,true)
 action("frame","Next frame",{"."},function() cmd("frame-step") end,true)
@@ -1766,7 +1831,7 @@ local function drawTimeline(skipOnly)
     local dragging=s.drag and s.drag.id=="seek"
     local previewing=(over or dragging) and not s.menu and not s.panel and (not s.drag or dragging)
     local t=scrubTime()
-    local played=pos(dragging and t or s.time)
+    local played=pos(dragging and t or (s.pendingSkip and s.skip.target) or s.time)
     local hover=previewing and pos(t) or 0
     local function segment(a,b)
         local h=4+s.seek*((hover>=a and hover<=b+4) and 6 or 2)
@@ -1992,8 +2057,8 @@ local function render()
     if s.fast or (s.drag and s.drag.fast) then flash("2×","next") end
     local lower=Y>H-127 and X>=0 and X<=W
     pollWorker()
-    -- Hide decoder startup behind file opening or the first pointer movement.
-    if opts.thumbnails and s.source and not s.panel and not s.menu and
+    -- Give playback priority over speculative preview decoding during seeks.
+    if opts.thumbnails and s.source and not s.panel and not s.menu and not native("seeking") and
         ((opts.preloadThumbnails and ((not thumbs.warmed and s.duration>0) or s.mouseMoved))
         or (lower and not s.wasLower)) then
         startWorker()
@@ -2025,7 +2090,7 @@ local function render()
     s.seek=animate(s.seek,(inside(6,H-72,W-12,24) and not s.menu) or drag=="seek",dt,.12)
     s.vol=animate(s.vol,drag=="volume" or (not s.menu and inside(s.volLeft or 64,H-52,43+72*s.vol,48)),dt,.15)
     if (s.fade>0 or s.stats or s.panel) and now>=(s.readKeys or 0) then readBindings() end
-    if s.skip and now-s.skip.at>=.8 then s.skip=nil end
+    if s.skip and not s.pendingSkip and now-s.skip.at>=.8 then s.skip=nil end
     local skipping=s.skip~=nil
     if s.fade>0 and not s.panel and s.grid==0 then
         opacity=s.fade
@@ -2058,6 +2123,7 @@ local function render()
 end
 
 local function cleanup(keepCovers)
+    cancelSkip()
     space({event="up",canceled=true})
     cancelClick()
     release(true)
