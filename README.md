@@ -6,7 +6,7 @@ A YouTube-style controller for mpv with a slide-up playlist, seek previews, a sp
 
 ![Windowed player with the expanded volume slider, theater mode and fullscreen controls](docs/player.jpg)
 
-[Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
+[Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Quality](docs/quality.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
 
 ## Install
 
@@ -94,11 +94,13 @@ When paused, the controls fade after three seconds of inactivity, even if the po
 
 ### More videos
 
-Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Scroll by row with the wheel, click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
+Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Scroll smoothly with the wheel or drag the scrollbar. Click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
 
 ![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg)
 
 The grid adapts from three columns to one as the window narrows. It uses your mpv playlist, including files added by playlist helpers. Hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Very narrow windows omit the paired buttons.
+
+Once playback starts, mpv prepares thumbnails for up to 24 nearby local entries in the background, starting with the current row. The loading window follows you as you scroll. Switching videos reuses cached images. If you open the playlist immediately or jump a long way, a few images may still be loading. Set `preloadThumbnails=no` for on-demand previews only.
 
 ### Settings and captions
 
@@ -111,12 +113,13 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 - **Closed captions** — With an EIA-608 track selected, the controller clears old captions on seeks and decodes a short lead-in to rebuild the caption text. Exact seeks may take longer on these files. Set `repairClosedCaptions=no` to opt out. Missing data in the source and text burned into the picture cannot be repaired this way.
 - **Transcript** — Press **Shift+V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
 - **Sleep timer** — Pauses playback after the chosen interval.
+- **[Quality](docs/quality.jpg)** — Switches among the video tracks mpv has loaded. A label such as **1080p60** means 1080 lines at about 60 frames per second. **Auto** returns to mpv’s default track selection for this file. It does not adapt the bitrate as network speed changes. With one video track, the menu shows **Only quality available**. The controller cannot add missing resolutions or fetch other versions of a stream.
 
 ## Media and platform support
 
-- For local seek previews, the controller starts a silent mpv decoder as the pointer approaches the timeline, reuses it while scrubbing and closes it after ten idle seconds. Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. Only visible playlist entries and hovered neighbors are requested. Up to 32 temporary frames are cached per video.
+- For local seek previews, the controller starts a silent mpv decoder as the pointer approaches the timeline, reuses it while scrubbing and closes it after ten idle seconds. Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. The playlist decodes one local cover at a time. It keeps up to 32 temporary covers separately from up to 32 seek frames. Closing mpv clears both caches.
 - The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. Set `thumbnails=no` to keep the timeline timestamps and disable preview processes.
-- Chapters use the file's chapter list. Quality selects among video tracks actually exposed by the file or stream.
+- Chapters use the file's chapter list.
 - The floating action row provides loop, screenshot, transcript, copy, chapters, miniplayer and more options. There is no account integration, voting, comments, shopping or cloud transcription. Clipboard, dragging and window placement depend on platform support.
 - Stats display mpv's own frame, codec, cache and audio information. Shortcuts are read from active input bindings. See the [mpv manual](https://mpv.io/manual/master/) for property and command details.
 
@@ -140,6 +143,7 @@ showPictureInPictureButton=yes
 pipGeometry=30%+-18+-18
 pipAllWorkspaces=yes
 thumbnails=yes
+preloadThumbnails=yes
 thumbnailSize=360
 networkPreviews=no
 preferEnglishDialogue=yes
@@ -158,10 +162,11 @@ From the repository root, run the following commands with mpv on PATH. Use a fre
 ```sh
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
 mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=mpv-youtube-layout.lua --script=tests/controls.lua sample.mp4
+mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --script=mpv-youtube-layout.lua --script=tests/playlist.lua --external-file=sample.mp4 sample.mp4
 mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
 
-The last command checks track selection with temporary in-memory subtitles. To check caption recovery, open a video with an EIA-608 track, seek back and forth across a dialogue line, and compare the result with uninterrupted playback.
+The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks. To check caption recovery, open a video with an EIA-608 track, seek back and forth across a dialogue line, and compare the result with uninterrupted playback.
 
 ## Credits
 

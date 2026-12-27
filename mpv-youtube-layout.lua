@@ -5,7 +5,7 @@ local utils = require "mp.utils"
 local assdraw = require "mp.assdraw"
 local opts = {
     scale = 1, hideDelay = 2.6, pauseHideDelay = 3, skipBy = 5, skipByMore = 10, volumeStep = 5,
-    showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true,
+    showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true, preloadThumbnails = true,
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,
     font = "Arial", seekbarFgColor = "3300FF",
@@ -164,8 +164,9 @@ local paths={
     list="m 2 4 l 21 4 21 6 2 6 m 2 11 l 13 11 13 13 2 13 m 2 18 l 13 18 13 20 2 20 m 16 10 l 23 15 16 20",
     share="m 1 21 b 2 12 5 7 12 7 l 12 1 24 11 12 22 12 16 b 6 16 4 19 1 21 m 4 17 b 7 14 10 14 14 14 l 14 18 21 11 14 5 14 9 b 9 9 6 11 4 17",
     text="m 1 4 l 23 4 23 19 13 19 8 23 8 19 1 19 m 3 6 l 3 17 10 17 10 19 12 17 21 17 21 6 m 6 9 l 18 9 18 11 6 11 m 6 13 l 14 13 14 15 6 15",
-    moon="m 14 1 b -2 1 -3 22 12 23 18 23 22 19 23 14 14 16 9 9 14 1 m 10 4 b 8 12 13 17 20 17 15 25 3 21 3 12 3 8 6 5 10 4",
-    speed="m 10 10 l 21 4 14 14 b 11 17 7 13 10 10",
+    moon="m 12 1 b 6 1 1 6 1 12 1 18 6 23 12 23 17 23 20 20 22 16 l 21 15 b 14 16 10 9 13 2 l 12 1 m 10 3 b 8 11 13 16 19 17 17 20 15 21 12 21 7 21 3 17 3 12 3 8 6 4 10 3 m 16 2 l 20 5 19 6 15 4 m 22 8 l 23 13 21 13 20 9",
+    speed="m 18 3 l 17 5 b 11 1 3 5 3 12 3 17 7 21 12 21 18 21 22 16 21 10 l 23 10 b 24 17 19 23 12 23 6 23 1 18 1 12 1 3 11 -2 18 3 m 11 10 l 21 5 22 6 14 14 b 11 16 8 12 11 10",
+    quality="m 1 6 l 5 6 b 6 2 12 2 13 6 l 23 6 23 8 13 8 b 12 12 6 12 5 8 l 1 8 m 9 5 b 6 5 6 9 9 9 12 9 12 5 9 5 m 1 16 l 11 16 b 12 12 18 12 19 16 l 23 16 23 18 19 18 b 18 22 12 22 11 18 l 1 18 m 15 15 b 12 15 12 19 15 19 18 19 18 15 15 15",
     replay="m 4 2 l 7 5 b 19 -3 30 15 18 21 10 26 2 20 2 13 l 5 13 b 6 21 18 23 20 14 21 8 15 3 9 7 l 12 10 4 10",
 }
 local frame="m 3 3 l 21 3 b 23 3 24 4 24 6 l 24 18 b 24 20 23 21 21 21 l 3 21 b 1 21 0 20 0 18 l 0 6 b 0 4 1 3 3 3 m 3 5 b 2 5 2 5 2 6 l 2 18 b 2 19 2 19 3 19 l 21 19 b 22 19 22 19 22 18 l 22 6 b 22 5 22 5 21 5"
@@ -176,7 +177,6 @@ paths.camera="m 1 6 l 6 6 8 3 16 3 18 6 23 6 23 21 1 21 m 3 8 l 3 19 21 19 21 8 
 paths.cc=frame.." m 11 10 b 10 6 4 7 4 12 4 17 10 18 11 14 l 9 13 b 8 16 6 15 6 12 6 9 8 8 9 11 m 20 10 b 19 6 13 7 13 12 13 17 19 18 20 14 l 18 13 b 17 16 15 15 15 12 15 9 17 8 18 11"
 local ring="m 12 1 b 27 1 27 23 12 23 -3 23 -3 1 12 1 m 12 3 b 0 3 0 21 12 21 24 21 24 3 12 3"
 paths.info=ring.." m 11 6 l 13 6 13 8 11 8 m 11 10 l 13 10 13 18 11 18"
-paths.speed=ring.." "..paths.speed
 paths.sound=ring.." m 6 10 l 8 10 8 14 6 14 m 11 6 l 13 6 13 18 11 18 m 16 9 l 18 9 18 15 16 15"
 local function icon(name,x,y,d,c,a,angle)
     if name=="volume" or name=="muted" then
@@ -209,13 +209,16 @@ end
 local function removeThumb(t)
     if t.path then os.remove(t.path) end
 end
-local function flushThumbs()
+local function flushThumbs(keepCovers)
     for id in pairs(thumbs.active) do cmd("overlay-remove",id) end
     thumbs.active,thumbs.wanted={},{}
     stopWorker()
     if thumbs.job then mp.abort_async_command(thumbs.job.id) thumbs.job=nil end
-    for _,t in pairs(thumbs.cache) do removeThumb(t) end
-    thumbs.cache={}
+    local retained={}
+    for key,t in pairs(thumbs.cache) do
+        if keepCovers and type(key)=="string" then retained[key]=t else removeThumb(t) end
+    end
+    thumbs.cache,thumbs.queue=retained,nil
     thumbs.failed,thumbs.cold={},nil
 end
 -- mpv composites BGRA above ASS. Cut out a small rounded window for the
@@ -260,7 +263,7 @@ end
 local function frameKey(time)
     return clamp(round(time*2)/2,0,max(0,s.duration-.15))
 end
-local function preview(id,time,x,y,w,h,source)
+local function preview(id,time,x,y,w,h,source,clipY)
     if not opts.thumbnails or not tmp or not (source or s.source) then return end
     local key=source or frameKey(time)
     local display=key
@@ -271,27 +274,39 @@ local function preview(id,time,x,y,w,h,source)
         end
     end
     local t=thumbs.cache[display]
-    thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale)}
+    local cut=clipY and max(0,round(clipY*scale)-round(y*scale)) or 0
+    thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale),cut=cut}
     if t then t.used=now return true end
 end
-local function playlistPreview(id,item,x,y,w,h)
+local function coverKey(item)
     local path=item and item.filename
-    if not opts.thumbnails or not path or path:find("://",1,true) or item.cover==false then return end
+    if not opts.thumbnails or not path or item.cover==false then return end
     if item.cover==nil then
-        -- Opening a playlist must never initiate requests to unfamiliar URLs.
+        -- Never probe URLs, pipes or network shares to populate the playlist.
+        if path:find("://",1,true) or path:match("^[/\\][/\\]") or path=="-" then
+            item.cover=false
+            return
+        end
         local info=utils.file_info(path)
         if not info or not info.is_file then item.cover=false return end
         item.cover=mp.command_native({"normalize-path",path})
     end
-    return preview(id,nil,x,y,w or 100,h or 56,item.cover)
+    return item.cover
+end
+local function playlistPreview(id,item,x,y,w,h,clipY)
+    local key=coverKey(item)
+    if key then return preview(id,nil,x,y,w or 100,h or 56,key,clipY) end
 end
 local function storeFrame(key,path,w,h,duration)
     local file=utils.file_info(path)
     if not file or file.size~=w*h*4 then os.remove(path) return false end
     local count,oldest=0,nil
     for k,t in pairs(thumbs.cache) do
-        count=count+1
-        if not oldest or t.used<thumbs.cache[oldest].used then oldest=k end
+        -- Background covers must not evict recently scrubbed timeline frames.
+        if type(k)==type(key) then
+            count=count+1
+            if not oldest or t.used<thumbs.cache[oldest].used then oldest=k end
+        end
     end
     if count>=32 then
         removeThumb(thumbs.cache[oldest])
@@ -367,7 +382,7 @@ local function requestFrame(key)
 end
 -- One-shot decodes are used for other playlist files, direct HTTP(S) URLs
 -- and builds without screenshot-raw support. Failure is isolated per key.
-local function decode(key)
+local function decode(key,background)
     local cover=type(key)=="string"
     local path=tempBase(ticket())..".bgra"
     local w,h=previewSize()
@@ -385,10 +400,11 @@ local function decode(key)
     for _,v in ipairs({"--frames=1",cover and "--hr-seek=no" or "--hr-seek=yes",
         "--start="..(cover and "10%" or key),"--vf="..filter,"--of=rawvideo","--ovc=rawvideo",
         "--o="..path,"--",cover and key or s.source}) do args[#args+1]=v end
-    local job={key=key}
+    local job={key=key,background=background}
     thumbs.job=job
     job.id=mp.command_native_async({name="subprocess",args=args,playback_only=true,
         capture_stdout=cover,capture_stderr=cover},function(ok,res)
+        if job.timeout then job.timeout:kill() end
         if thumbs.job==job then thumbs.job=nil end
         if cache~=thumbs.cache or job.cancelled then os.remove(path) return end
         local log=ok and cover and ((res.stdout or "")..(res.stderr or ""))
@@ -397,21 +413,53 @@ local function decode(key)
             os.remove(path)
             thumbs.failed[key]=true
             mp.msg.verbose("No preview for "..tostring(key))
+        elseif cover then
+            mp.msg.verbose("Playlist thumbnail cached")
         end
     end)
+    if cover then
+        job.timeout=mp.add_timeout(8,function()
+            if thumbs.job==job then mp.abort_async_command(job.id) end
+        end)
+    end
 end
-local function syncThumbs()
-    local job=thumbs.job
-    if job and not job.cancelled then
-        local needed=false
-        for _,req in pairs(thumbs.wanted) do
-            if req.target==job.key then needed=true break end
+local function gridColumns()
+    return W>=880 and 3 or W>=545 and 2 or 1
+end
+
+-- Start with the current row, then look ahead and behind. Keep the
+-- preload window smaller than the cache to allow for manual jumps.
+local function preloadCovers()
+    if not opts.preloadThumbnails or not opts.thumbnails or not tmp or #s.playlist<2
+        or thumbs.job or (thumbs.worker and thumbs.worker.key) then return end
+    local cols=gridColumns()
+    local row=s.panel=="playlist" and floor(s.offset) or floor(num("playlist-pos",0)/cols)
+    local anchor=clamp(row*cols+1,1,#s.playlist)
+    local q=thumbs.queue
+    if not q or q.anchor~=anchor then
+        q={anchor=anchor,next=1}
+        local first=clamp(anchor-6,1,max(1,#s.playlist-23))
+        for i=anchor,min(#s.playlist,first+23) do q[#q+1]=i end
+        for i=anchor-1,first,-1 do q[#q+1]=i end
+        -- Protect the overlap before inserting any new covers. Otherwise
+        -- returning to an earlier row can evict the very next item in line.
+        for _,i in ipairs(q) do
+            local item=s.playlist[i]
+            local tile=thumbs.cache[item.cover or item.filename]
+            if tile then tile.used=now end
         end
-        if not needed and type(job.key)=="string" then
-            job.cancelled=true
-            mp.abort_async_command(job.id)
+        thumbs.queue=q
+    end
+    while q[q.next] do
+        local key=coverKey(s.playlist[q[q.next]])
+        q.next=q.next+1
+        if key and not thumbs.cache[key] and not thumbs.failed[key] then
+            decode(key,true)
+            break
         end
     end
+end
+local function syncThumbs()
     for id in pairs(thumbs.active) do
         if not thumbs.wanted[id] or not thumbs.cache[thumbs.wanted[id].key] then
             cmd("overlay-remove",id)
@@ -425,19 +473,33 @@ local function syncThumbs()
             if t then
                 local last=thumbs.active[id]
                 if not last or last.key~=req.key or last.x~=req.x or last.y~=req.y
-                    or last.w~=req.w or last.h~=req.h then
+                    or last.w~=req.w or last.h~=req.h or last.cut~=req.cut then
                     local offset=id==40 and t.plainOffset or 0
-                    cmd("overlay-add",id,req.x,req.y,t.path,offset,"bgra",t.w,t.h,t.w*4,req.w,req.h)
+                    -- Bitmap overlays sit above ASS, so clip the source rows
+                    -- and the destination rectangle together during scrolling.
+                    local cut=min(req.cut,req.h-1)
+                    local rows=min(t.h-1,round(cut*t.h/req.h))
+                    cmd("overlay-add",id,req.x,req.y+cut,t.path,offset+rows*t.w*4,"bgra",
+                        t.w,t.h-rows,t.w*4,req.w,req.h-cut)
                     thumbs.active[id]=req
                 end
             end
             if not thumbs.cache[req.target] and not thumbs.failed[req.target] then
                 if type(req.target)=="number" then startWorker() end
-                if type(req.target)=="number" and thumbs.worker then requestFrame(req.target)
-                elseif not thumbs.job then decode(req.target) end
+                if type(req.target)=="number" and thumbs.worker then
+                    requestFrame(req.target)
+                elseif not thumbs.job then
+                    decode(req.target)
+                elseif id==40 and thumbs.job.background and thumbs.job.key~=req.target and not thumbs.job.cancelled then
+                    -- Hover previews take priority over speculative work.
+                    thumbs.job.cancelled=true
+                    mp.abort_async_command(thumbs.job.id)
+                    thumbs.queue=nil
+                end
             end
         end
     end
+    preloadCovers()
 end
 
 local function statsRows()
@@ -672,6 +734,7 @@ end
 local function togglePanel(name) if s.panel==name then panel(nil) else panel(name) end end
 local function toggleMenu(name) if s.menu==name then menu(nil) else menu(name) end end
 local function gridMove(dx,dy)
+    wake()
     local cols=s.gridCols or 1
     s.gridFocus=clamp(s.gridFocus+dx+dy*cols,1,#s.playlist)
     s.gridKeyboard=true
@@ -867,6 +930,30 @@ end
 local function trackName(t)
     return t.title or t.lang or (t["demux-h"] and t["demux-h"].."p") or t.codec or "Track "..t.id
 end
+
+-- Only offer video streams the player can actually select. A file may
+-- contain several camera angles at the same resolution, or just cover art.
+local function videoQualities()
+    local list,current={},nil
+    for _,t in ipairs(s.tracks) do
+        if t.type=="video" and not t.albumart and not t.image then
+            local h=tonumber(t["demux-h"]) or (t.selected and num("height")) or 0
+            local fps=round(tonumber(t["demux-fps"]) or (t.selected and num("container-fps")) or 0)
+            local name=h>0 and h.."p"..(fps>=50 and fps or "") or trackName(t)
+            local badge=h>=4320 and "8K" or h>=2160 and "4K" or h>=720 and "HD" or nil
+            local q={id=t.id,name=name,h=h,fps=fps,badge=badge,title=t.title}
+            list[#list+1]=q
+            if t.selected then current=q end
+        end
+    end
+    table.sort(list,function(a,b)
+        if a.h~=b.h then return a.h>b.h end
+        if a.fps~=b.fps then return a.fps>b.fps end
+        return a.id<b.id
+    end)
+    return list,current,#list>1 and get("file-local-options/vid")=="auto"
+end
+
 local function menuRows()
     local rows={}
     local function add(name,ico,fn,id,value,sub)
@@ -896,7 +983,7 @@ local function menuRows()
         once("Keyboard shortcuts","text","keys")
         once("Stats for nerds","info","stats")
     elseif m=="settings" then
-        local current={sub="Off",audio="Off",video="Off"}
+        local current={sub="Off",audio="Off"}
         for _,t in ipairs(s.tracks) do
             if t.selected and (t.type~="sub" or native("sub-visibility")) then
                 current[t.type]=trackName(t)
@@ -910,7 +997,29 @@ local function menuRows()
         go("Sleep timer","moon","sleep",s.sleep and timecode(s.sleep-now) or "Off")
         local v=num("speed",1)
         go("Playback speed","speed","speed",v==1 and "Normal" or fmt("%g×",v),"speed")
-        go("Quality","screen","video",current.video)
+        local list,video,auto=videoQualities()
+        go("Quality","quality","video",video and video.name or (#list>0 and "Off" or "Unavailable"))
+        rows[#rows].badge=video and video.badge
+        rows[#rows].auto=auto and video~=nil
+    elseif m=="video" then
+        local list,current,auto=videoQualities()
+        for i,q in ipairs(list) do
+            choice(q.name,not auto and q==current,function()
+                if #list>1 or q~=current then set("file-local-options/vid",q.id) end
+            end)
+            local r=rows[#rows]
+            r.badge=q.badge
+            if #list==1 then
+                r.detail="Only quality available"
+            elseif (list[i-1] and list[i-1].name==q.name) or (list[i+1] and list[i+1].name==q.name) then
+                r.detail=(q.title and q.title.."  ·  " or "").."Track "..q.id
+            end
+        end
+        if #list>1 then
+            choice("Auto",auto,function() mp.set_property("file-local-options/vid","auto") end)
+        elseif #list==0 then
+            add("No video tracks",nil,function() menu("settings") end)
+        end
     elseif m=="sleep" then
         for _,v in ipairs({0,10,15,20,30,45,60}) do
             choice(v==0 and "Off" or v.." minutes",v==(s.minutes or 0),function()
@@ -925,7 +1034,7 @@ local function menuRows()
         for _,t in ipairs(s.tracks) do
             if t.type==m then
                 choice(trackName(t).."   ·   "..t.id,t.selected and (not sub or native("sub-visibility")),function()
-                    set(({sub="sid",video="vid",audio="aid"})[m],t.id)
+                    set(sub and "sid" or "aid",t.id)
                     if sub then set("sub-visibility",true) end
                 end)
             end
@@ -984,7 +1093,23 @@ local function drawSpeedMenu()
     end
     opacity=1
 end
-local headings={audio="Audio track",sub="Subtitles/CC",sleep="Sleep timer",video="Video quality"}
+local headings={audio="Audio track",sub="Subtitles/CC",sleep="Sleep timer",video="Quality"}
+local function qualityLabel(x,y,value,badge,auto,right,limit)
+    local main,width=fit((auto and "Auto (" or "")..value,14,limit)
+    local endWidth=auto and 6 or 0
+    if right then
+        x=x-(badge and 18 or 0)-endWidth
+        label(x,y,main,14,6)
+    else
+        label(x,y,main,14,4)
+        x=x+width
+    end
+    if badge then
+        label(x+2,y-5,badge,10,4,true,white,.8)
+        x=x+18
+    end
+    if auto then label(x,y,")",14,4) end
+end
 local function drawMenu()
     if s.menu=="speed" then return drawSpeedMenu() end
     local context=s.menu=="context"
@@ -993,7 +1118,7 @@ local function drawMenu()
     local rh=context and 40 or 48
     local top=heading and 53 or 8
     local count=clamp(floor((H-top-85)/rh),1,#rows)
-    local w=min(W-24,context and 324 or 306)
+    local w=min(W-24,context and 324 or s.menu=="video" and 262 or s.menu=="settings" and 342 or 306)
     local h=count*rh+top+8
     local x=clamp(s.menuX or W-12-w,12,W-w-12)
     local y=clamp(s.menuY or H-62-h,8,H-h-62)
@@ -1015,13 +1140,22 @@ local function drawMenu()
         local cy=y+top+rh*(i-.5)
         local hovered=region("row"..j,x+3,cy-rh/2,w-6,rh,r.fn,r.name,r.id)
         if hovered or s.focus==j then box(x+5,cy-rh/2+1,w-10,rh-2,8,white,.13) end
-        icon(r.ico,x+25,cy,20)
+        icon(r.ico,x+28,cy,r.ico=="check" and 16 or 23)
         local hint=r.id and s.hints[r.id]
         local value=type(r.value)=="string" and r.value or ""
         local text=fit(r.name,14,r.sub and w-148 or w-55-(r.value~=nil and 65 or hint and 65 or 0))
-        label(x+48,cy,text,14,4)
+        if s.menu=="video" then
+            qualityLabel(x+44,cy-(r.detail and 8 or 0),r.name,r.badge,false,false,w-84)
+            if r.detail then label(x+44,cy+9,fit(r.detail,12,w-68),12,4,false,white,.76) end
+        else
+            label(x+(s.menu=="settings" and 64 or 48),cy,text,14,4)
+        end
         if r.sub then
-            label(x+w-35,cy,fit(value,13,82),13,6,false,white,.78)
+            if r.ico=="quality" then
+                qualityLabel(x+w-36,cy,value,r.badge,r.auto,true,w-164)
+            else
+                label(x+w-35,cy,fit(value,14,w-204),14,6,false,white,.78)
+            end
             icon("right",x+w-22,cy,11,white,.78)
         elseif type(r.value)=="boolean" then switch(x+w-38,cy,r.value)
         elseif hint then label(x+w-18,cy,hint,12,6,false,white,.72) end
@@ -1100,9 +1234,9 @@ local function chapterLoop(index,t,stop)
 end
 -- Use the whole video as the backdrop. Rows scroll independently of the
 -- opening animation, so the selected card stays in view after a resize.
-local function drawGrid()
+local function drawGrid(dt)
     local count=#s.playlist
-    local cols=W>=880 and 3 or W>=545 and 2 or 1
+    local cols=gridColumns()
     local compact=H<340
     local pad,gap=W>=880 and 24 or 14,16
     local w=min((W-2*pad-(cols-1)*gap)/cols,(H-(compact and 108 or 145))*16/9)
@@ -1111,15 +1245,26 @@ local function drawGrid()
     local top=min(round(H*.317),H-h-(compact and 55 or 78))
     local start=(W-cols*w-(cols-1)*gap)/2
     local rows=math.ceil(count/cols)
-    local visible=max(1,floor((H-top-h-(compact and 32 or 63))/pitch)+1)
+    local visible=max(1,(H-top-12)/pitch)
     s.gridFocus=clamp(s.gridFocus or 1,1,max(1,count))
     if s.gridCols~=cols or s.gridRows~=visible then
         s.gridCols,s.gridRows=cols,visible
-        s.offset=floor((s.gridFocus-1)/cols)
+        s.offset=clamp(floor((s.gridFocus-1)/cols),0,max(0,rows-visible))
+        s.gridScroll=s.offset
     end
     s.offset=clamp(s.offset,0,max(0,rows-visible))
+    -- Keep target and displayed positions separate. Retarget wheel bursts
+    -- from the current position, independent of the screen refresh rate.
+    local distance=s.offset-s.gridScroll
+    if abs(distance)*pitch<.5 or (s.drag and s.drag.scroll) then
+        s.gridScroll=s.offset
+    else
+        s.gridScroll=s.gridScroll+distance*(1-math.exp(-20*dt))
+    end
     local progress=1-(1-s.grid)^3
-    local y0=round(top+(H-top+65)*(1-progress))
+    local slide=round((H+65)*(1-progress))
+    local origin=top-round(s.gridScroll*pitch)
+    local y0=max(min(top,compact and 52 or 72),origin)+slide
     local open=s.panel=="playlist"
     opacity=progress
     -- A single feathered edge avoids seams between bands at fractional DPI.
@@ -1133,18 +1278,21 @@ local function drawGrid()
     dot(W/2,cy,compact and 16 or 20,black,close and .72 or .45)
     icon("down",W/2,cy,17)
     if count==0 then label(W/2,y0+26,"Playlist is empty",16,5,true) end
-    local last=min(count,(s.offset+visible+1)*cols,s.offset*cols+19)
-    for j=s.offset*cols+1,last do
-        local slot=j-1-s.offset*cols
+    local first=max(0,floor((y0-slide-origin)/pitch))*cols
+    local last=min(count,math.ceil((H-origin)/pitch)*cols,first+19)
+    for j=first+1,last do
+        local slot=j-1-first
         local x=round(start+(slot%cols)*(w+gap))
-        local y=y0+floor(slot/cols)*pitch
+        local y=origin+slide+floor((j-1)/cols)*pitch
+        local begin=#events+1
         local item=s.playlist[j]
         local active=j==num("playlist-pos",-1)+1
-        local over=open and y<H and region("entry"..j,x,y,w,pitch-10,function() playCard(j) end)
+        local hitTop=max(y,y0)
+        local over=open and hitTop<H and region("entry"..j,x,hitTop,w,y+pitch-10-hitTop,function() playCard(j) end)
         local focus=s.gridKeyboard and s.gridFocus==j or (not s.gridKeyboard and over)
         if focus then box(x-3,y-3,w+6,h+6,11,white,.97) end
         box(x,y,w,h,8,"191919")
-        local ready=playlistPreview(41+slot,item,x,y,w,h)
+        local ready=y+h>y0 and playlistPreview(41+slot,item,x,y,w,h,y0)
         if not ready then icon("play",x+w/2,y+h/2,32,white,.55) end
         local tile=thumbs.cache[item.cover]
         local duration=active and s.duration or item.duration
@@ -1177,8 +1325,12 @@ local function drawGrid()
         else
             label(x,ty+21,meta,13,4,false,white,.72)
         end
+        if y<y0 then
+            local clip=fmt("{\\clip(0,%d,%d,%d)}",y0,W,H)
+            for n=begin,#events do events[n]=clip..events[n] end
+        end
     end
-    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.offset,visible,rows,"offset") end
+    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.gridScroll,visible,rows,"offset") end
     opacity=1
 end
 
@@ -1554,8 +1706,11 @@ local function dragMove(r)
         else r.t=clamp((X-12)/(W-24),0,1)*s.duration end
     elseif r.scroll then
         local b=r.scroll
-        s[b.kind]=round(clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count)
-        if b.kind=="offset" and s.panel=="playlist" then s.gridFocus=s.offset*s.gridCols+1 end
+        local pos=clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count
+        if b.kind=="offset" and s.panel=="playlist" then
+            s.offset,s.gridScroll=pos,pos
+            s.gridFocus=round(pos)*s.gridCols+1
+        else s[b.kind]=round(pos) end
     elseif r.id=="video" and not r.fast and (abs(X-r.x)>5 or abs(Y-r.y)>5) then
         s.drag=nil
         if builtinDrag and not native("fullscreen") and native("window-dragging") then cmd("begin-vo-dragging") end
@@ -1618,7 +1773,7 @@ local function doubleClick()
     if s.drag then release(true) end
     if not r and not s.menu and not s.panel then run("full")() end
 end
-local function wheel(dir)
+local function wheel(dir,amount)
     if not W then return end
     local r=pointer()
     wake()
@@ -1629,8 +1784,10 @@ local function wheel(dir)
     elseif s.stats=="keys" and inside(10,10,min(W-20,560),H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
     elseif s.panel=="playlist" then
         s.gridKeyboard=false
-        s.offset=clamp(s.offset-dir,0,max(0,math.ceil(#s.playlist/(s.gridCols or 1))-(s.gridRows or 1)))
-        s.gridFocus=s.offset*(s.gridCols or 1)+1
+        local cols=s.gridCols or gridColumns()
+        local limit=max(0,math.ceil(#s.playlist/cols)-(s.gridRows or 1))
+        s.offset=clamp(s.offset-dir*.42*(amount or 1),0,limit)
+        s.gridFocus=round(s.offset)*cols+1
     elseif s.panel and X>W-344 then s.offset=max(0,s.offset-dir)
     elseif r and r.id=="seek" then skip(dir*opts.skipBy)
     else adjustVolume(dir) end
@@ -1645,8 +1802,13 @@ mp.add_forced_key_binding("MOUSE_LEAVE","leave",leave)
 mp.add_forced_key_binding("MBTN_LEFT","left",left,{complex=true})
 mp.add_forced_key_binding("MBTN_LEFT_DBL","double",doubleClick)
 mp.add_forced_key_binding("MBTN_RIGHT","context-menu",rightClick)
-mp.add_forced_key_binding("WHEEL_UP","wheel-up",function() wheel(1) end)
-mp.add_forced_key_binding("WHEEL_DOWN","wheel-down",function() wheel(-1) end)
+local function wheelHandler(dir)
+    return function(e)
+        if e.event=="press" or e.event=="down" then wheel(dir,e.scale) end
+    end
+end
+mp.add_forced_key_binding("WHEEL_UP","wheel-up",wheelHandler(1),{complex=true,scalable=true})
+mp.add_forced_key_binding("WHEEL_DOWN","wheel-down",wheelHandler(-1),{complex=true,scalable=true})
 
 local function animate(n,on,dt,duration)
     return clamp(n+(on and dt or -dt)/duration,0,1)
@@ -1698,10 +1860,11 @@ local function render()
     local paused=native("pause")
     local visible=not s.panel and (s.menu or drag or now-s.last<(paused and opts.pauseHideDelay or opts.hideDelay)
         or (not paused and (lower or (Y>=0 and Y<54))))
-    -- Once steady, a paused or hidden UI needs no per-frame rebuilding.
-    local idle=(not visible and s.fade==0) or (s.fade==1 and visible and native("pause"))
-    if idle and not drag and not s.menu and not s.stats and not s.panel and not s.flash
-        and not s.skip and not s.margin and not thumbs.job and not (thumbs.worker and thumbs.worker.key) and now-s.last>.55
+    -- A finished cover sets refresh to zero even while the UI is idle.
+    local restingGrid=s.panel=="playlist" and s.grid==1 and s.gridScroll==s.offset
+    local idle=restingGrid or (not s.panel and ((not visible and s.fade==0) or (s.fade==1 and visible and paused)))
+    if idle and not drag and not s.menu and not s.stats and not s.flash
+        and not s.skip and not s.margin and not (thumbs.worker and thumbs.worker.key) and now-s.last>.55
         and now<(s.refresh or 0) and W==overlay.res_x and H==overlay.res_y then return end
     events,hits,hot,thumbs.wanted={},{},nil,{}
     s.refresh=now+.12
@@ -1735,7 +1898,7 @@ local function render()
         drawTimeline(false)
     elseif skipping and not s.panel then opacity=1 drawTimeline(true) end
     opacity=1
-    if s.grid>0 then drawGrid() elseif side then drawPanel() end
+    if s.grid>0 then drawGrid(dt) elseif side then drawPanel() end
     if s.stats then drawStats() end
     if s.menu then drawMenu() end
     local id=hot and hot.id
@@ -1750,11 +1913,11 @@ local function render()
     end
 end
 
-local function cleanup()
+local function cleanup(keepCovers)
     space({event="up",canceled=true})
     cancelClick()
     release(true)
-    flushThumbs()
+    flushThumbs(keepCovers)
     liftCaptions(false)
     if s.margin then setMargin(0) s.margin=nil end
     s.loaded,s.menu,s.panel,s.loop,s.skip,s.flash,s.lines,s.source=nil,nil,nil,nil,nil,nil,nil,nil
@@ -1784,7 +1947,8 @@ mp.register_event("file-loaded",function()
     end
     wake()
 end)
-mp.register_event("end-file",cleanup)
+mp.register_event("end-file",function() cleanup(true) end)
+mp.observe_property("idle-active","bool",function(_,idle) if idle then flushThumbs() end end)
 mp.register_event("shutdown",function()
     if s.previousMax then set("volume-max",s.previousMax) end
     if builtinDrag then set("input-builtin-dragging",true) end
@@ -1794,7 +1958,11 @@ mp.observe_property("pause","bool",wake)
 mp.observe_property("current-tracks/sub/codec","string",captionCodecChanged)
 mp.observe_property("sid","string",function() s.linesAt=0 end)
 mp.observe_property("chapter-list","native",function(_,v) s.chapters=v or {} end)
-mp.observe_property("playlist","native",function(_,v) s.playlist=v or {} end)
+mp.observe_property("playlist","native",function(_,v)
+    s.playlist=v or {}
+    thumbs.queue=nil
+    s.refresh=0
+end)
 mp.observe_property("track-list","native",function(_,v) s.tracks=v or {} end)
 mp.register_script_message("osc-chapterlist",run("chapters"))
 mp.register_script_message("osc-playlist",run("playlist"))
@@ -1802,4 +1970,4 @@ mp.register_script_message("osc-tracklist",run("settings"))
 mp.register_script_message("osc-message",function(text) flash(text) end)
 mp.register_script_message("osc-show",wake)
 mp.register_script_message("osc-hide",function() s.last=0 end)
-mp.add_periodic_timer(1/45,render)
+mp.add_periodic_timer(1/60,render)
