@@ -92,10 +92,14 @@ mp.register_event("file-loaded",function()
         check("partial row click",mp.get_property_number("playlist-pos")==0)
         key("v")
     end)
-    after(.55,function() for i=1,15 do key("WHEEL_DOWN") end end)
+    -- Feed small bursts between frames. Fifteen simultaneous keypresses
+    -- can overflow mpv's default seven-event input queue.
+    local function scrollBurst() for i=1,5 do key("WHEEL_DOWN") end end
+    after(.55,scrollBurst)
     local visible=true
     for i=1,6 do
         after(.045,function() visible=coversVisible() and visible end)
+        if i==2 or i==4 then after(.015,scrollBurst) end
     end
     after(.65,function()
         check("covers stay visible while scrolling",visible)
