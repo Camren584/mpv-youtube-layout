@@ -535,8 +535,15 @@ local function share(when)
     end
     copy(path)
 end
+local captionLead=5
+local prepareCaptionSeek
+local function exactSeek(t,mode)
+    -- A user can skip immediately, before the first in-band caption arrives.
+    if s.loaded and s.time<captionLead and not s.ccOptions then prepareCaptionSeek() end
+    cmd("seek",t,mode)
+end
 local function seek(t)
-    if s.duration>0 then cmd("seek",clamp(t,0,s.duration),"absolute+exact") end
+    if s.duration>0 then exactSeek(clamp(t,0,s.duration),"absolute+exact") end
 end
 local function skip(delta)
     if not native("seekable") then return flash("Seeking unavailable") end
@@ -544,7 +551,7 @@ local function skip(delta)
     local prev=s.skip
     local n=prev and prev.amount*delta>0 and t-prev.at<.65 and prev.amount or 0
     s.skip={amount=n+delta,at=t}
-    cmd("seek",delta,"relative+exact")
+    exactSeek(delta,"relative+exact")
 end
 local function volumeLimit()
     return min(s.previousMax and 200 or 100,num("volume-max",100))
@@ -606,15 +613,13 @@ end
 
 -- EIA-608 transmits a caption over many video frames. Preserve those frames
 -- during exact seeks and discard events from the previous playback position.
-local function captionCodecChanged()
-    if not s.loaded or not opts.repairClosedCaptions then return end
-    local cc=get("current-tracks/sub/codec")=="eia_608"
-    if cc and not s.ccOptions then
+local function captionProtection(enabled)
+    if enabled and not s.ccOptions then
         s.ccOptions={}
         local overrides={
             ["sub-clear-on-seek"]=true,
             ["hr-seek-framedrop"]=false,
-            ["hr-seek-demuxer-offset"]=max(3,num("hr-seek-demuxer-offset",0)),
+            ["hr-seek-demuxer-offset"]=max(captionLead,num("hr-seek-demuxer-offset",0)),
         }
         for key,value in pairs(overrides) do
             local old=native(key)
@@ -622,13 +627,47 @@ local function captionCodecChanged()
                 s.ccOptions[key]={old=old,applied=value}
             end
         end
-    elseif not cc and s.ccOptions then
+    elseif not enabled and s.ccOptions then
         for key,value in pairs(s.ccOptions) do
             if native(key)==value.applied then set("file-local-options/"..key,value.old) end
         end
         s.ccOptions=nil
     end
 end
+
+-- mpv can discover EIA-608 inside decoded video frames, after the initial
+-- seek has already started. Protect that seek before selecting the tracks.
+-- Only speculate for seekable local video without a separate subtitle track.
+prepareCaptionSeek=function()
+    if not opts.repairClosedCaptions or not native("seekable") or native("demuxer-via-network")
+        or get("file-local-options/sid")=="no" or get("file-local-options/vid")=="no" then return end
+    local video,cc,other=false,false,false
+    for _,t in ipairs(native("track-list",{})) do
+        if t.type=="video" and not t.image and not t.albumart then video=true end
+        if t.type=="sub" then
+            if t.codec=="eia_608" then cc=true else other=true end
+        end
+    end
+    if video and (cc or not other) then
+        s.ccPending=true
+        captionProtection(true)
+    end
+end
+local function captionCodecChanged()
+    if not s.loaded or not opts.repairClosedCaptions then return end
+    local codec=get("current-tracks/sub/codec")
+    if s.ccPending and not codec then return end
+    captionProtection(codec=="eia_608")
+end
+mp.add_hook("on_preloaded",50,function()
+    local start=get("start","none")
+    if start~="none" and tonumber(start)~=0 then prepareCaptionSeek() end
+end)
+mp.register_event("playback-restart",function()
+    if not s.ccPending then return end
+    s.ccPending=nil
+    captionCodecChanged()
+end)
 
 local function captions()
     local first
@@ -1924,7 +1963,7 @@ local function cleanup(keepCovers)
     s.ranges,s.readCache={},0
     s.wasLower=nil
     s.grid,s.dock=0,0
-    s.ccOptions=nil -- mpv resets file-local options at end-file.
+    s.ccOptions,s.ccPending=nil,nil -- mpv resets file-local options at end-file.
     overlay:remove()
     overlay.data=""
     hits={}

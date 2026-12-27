@@ -110,7 +110,7 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 - **Volume boost** — Replaces Voice boost. Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Drag, scroll or use Up/Down outside the menu. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
 - **Stable volume** — Smooths changes in loudness with FFmpeg’s `dynaudnorm` audio filter. Select an audio track first. The filter must be available in your mpv build.
 - **English dialogue** — When mpv automatically picks an English or unlabelled partial track such as **Signs/Songs**, the controller looks for full English subtitles. It respects explicit track choices and disabled subtitles. Use **Settings → Subtitles/CC** to switch tracks, or set `preferEnglishDialogue=no` to keep mpv’s automatic choice.
-- **Closed captions** — With an EIA-608 track selected, the controller clears old captions on seeks and decodes a short lead-in to rebuild the caption text. Exact seeks may take longer on these files. Set `repairClosedCaptions=no` to opt out. Missing data in the source and text burned into the picture cannot be repaired this way.
+- **Closed captions** — mpv can discover EIA-608 captions only after it starts decoding video. When resuming a seekable local video with no separate subtitle track, the controller decodes a five-second lead-in before displaying the saved frame. This also covers an immediate skip after opening. If mpv finds no active EIA-608 track, the controller restores your normal seek settings. With EIA-608 active, it clears stale captions and keeps the lead-in for later seeks. Resuming and seeking can take a little longer. Set `repairClosedCaptions=no` to opt out. This cannot restore data missing from the source or change text burned into the picture.
 - **Transcript** — Press **Shift+V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
 - **Sleep timer** — Pauses playback after the chosen interval.
 - **[Quality](docs/quality.jpg)** — Switches among the video tracks mpv has loaded. A label such as **1080p60** means 1080 lines at about 60 frames per second. **Auto** returns to mpv’s default track selection for this file. It does not adapt the bitrate as network speed changes. With one video track, the menu shows **Only quality available**. The controller cannot add missing resolutions or fetch other versions of a stream.
@@ -166,7 +166,13 @@ mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-pass
 mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
 
-The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks. To check caption recovery, open a video with an EIA-608 track, seek back and forth across a dialogue line, and compare the result with uninterrupted playback.
+The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks.
+
+To test resume behavior, use a local video with embedded EIA-608 captions. Replace `video.mp4` and `120` with the file and a timestamp in seconds in the middle of a dialogue line. The test compares the first caption with the one displayed after playing through the same position from ten seconds earlier.
+
+```sh
+mpv --no-config --vo=null --no-audio --pause --start=120 --script=mpv-youtube-layout.lua --script=tests/resume.lua video.mp4
+```
 
 ## Credits
 
