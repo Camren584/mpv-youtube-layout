@@ -49,16 +49,17 @@ local function previewWorker(base)
         busy=false
         last=clock()
     end)
-    mp.add_periodic_timer(.016,function()
+    mp.add_periodic_timer(.008,function()
         if clock()-last>20 then return cmd("quit") end
         if busy or not ready then return end
         local req=io.open(base..".req","r")
         if not req then return end
         local t=tonumber(req:read("*l"))
+        local mode=req:read("*l")
         req:close()
         if not t or not os.remove(base..".req") then return end
         last,busy=clock(),true
-        cmd("seek",t,"absolute+exact")
+        cmd("seek",t,mode=="quick" and "absolute+keyframes" or "absolute+exact")
     end)
 end
 local token=mp.get_opt(workerOption)
@@ -194,6 +195,7 @@ end
 
 -- Seek frames use numeric keys. Playlist covers use normalized file paths.
 local thumbs={cache={},active={},wanted={},failed={},serial=0}
+local coverW,coverH=480,270
 local decoder=windows and mp.command_native({"expand-path","~~exe_dir/mpv.exe"}) or "mpv"
 local script=debug and debug.getinfo(1,"S").source:match("^@(.+)$")
 if script then script=mp.command_native({"normalize-path",script}) end
@@ -209,8 +211,14 @@ end
 local function removeThumb(t)
     if t.path then os.remove(t.path) end
 end
+local function clearOverlay(id)
+    cmd("overlay-remove",id)
+    local previous=thumbs.active[id]
+    if previous.sheet then removeThumb(previous.sheet) end
+    thumbs.active[id]=nil
+end
 local function flushThumbs(keepCovers)
-    for id in pairs(thumbs.active) do cmd("overlay-remove",id) end
+    for id in pairs(thumbs.active) do clearOverlay(id) end
     thumbs.active,thumbs.wanted={},{}
     stopWorker()
     if thumbs.job then mp.abort_async_command(thumbs.job.id) thumbs.job=nil end
@@ -219,6 +227,7 @@ local function flushThumbs(keepCovers)
         if keepCovers and type(key)=="string" then retained[key]=t else removeThumb(t) end
     end
     thumbs.cache,thumbs.queue=retained,nil
+    thumbs.hoverKey,thumbs.warmed=nil,nil
     thumbs.failed,thumbs.cold={},nil
 end
 -- mpv composites BGRA above ASS. Cut out a small rounded window for the
@@ -263,24 +272,32 @@ end
 local function frameKey(time)
     return clamp(round(time*2)/2,0,max(0,s.duration-.15))
 end
-local function preview(id,time,x,y,w,h,source,clipY)
+local function preview(id,time,x,y,w,h,source)
     if not opts.thumbnails or not tmp or not (source or s.source) then return end
     local key=source or frameKey(time)
+    if id==40 and not source and key~=thumbs.hoverKey then
+        thumbs.hoverKey,thumbs.hoverSince=key,now
+    end
     local display=key
     if id==40 and not source and not thumbs.cache[key] then
         local dist=clamp(s.duration/25,2,15)
         for k in pairs(thumbs.cache) do
             if type(k)=="number" and abs(k-key)<dist then display,dist=k,abs(k-key) end
         end
+        -- Bridge short gaps while scrubbing, but never hold an unrelated
+        -- picture indefinitely when the pointer stops.
+        local last=thumbs.active[40]
+        if display==key and last and type(last.key)=="number" and now-thumbs.hoverSince<.75 then
+            display=last.key
+        end
     end
     local t=thumbs.cache[display]
-    local cut=clipY and max(0,round(clipY*scale)-round(y*scale)) or 0
-    thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale),cut=cut}
+    thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale)}
     if t then t.used=now return true end
 end
 local function coverKey(item)
     local path=item and item.filename
-    if not opts.thumbnails or not path or item.cover==false then return end
+    if not opts.thumbnails or not tmp or not path or item.cover==false then return end
     if item.cover==nil then
         -- Never probe URLs, pipes or network shares to populate the playlist.
         if path:find("://",1,true) or path:match("^[/\\][/\\]") or path=="-" then
@@ -293,11 +310,7 @@ local function coverKey(item)
     end
     return item.cover
 end
-local function playlistPreview(id,item,x,y,w,h,clipY)
-    local key=coverKey(item)
-    if key then return preview(id,nil,x,y,w or 100,h or 56,key,clipY) end
-end
-local function storeFrame(key,path,w,h,duration)
+local function storeFrame(key,path,w,h,duration,quick)
     local file=utils.file_info(path)
     if not file or file.size~=w*h*4 then os.remove(path) return false end
     local count,oldest=0,nil
@@ -308,14 +321,16 @@ local function storeFrame(key,path,w,h,duration)
             if not oldest or t.used<thumbs.cache[oldest].used then oldest=k end
         end
     end
-    if count>=32 then
+    if thumbs.cache[key] then
+        removeThumb(thumbs.cache[key])
+    elseif count>=32 then
         removeThumb(thumbs.cache[oldest])
         thumbs.cache[oldest]=nil
     end
     local stamp=duration and duration>0 and timecode(duration)
     local badge=stamp and round(select(2,fit(stamp,16)))+14
     local plainOffset=roundTile(path,w,h,badge)
-    thumbs.cache[key]={path=path,w=w,h=h,used=clock(),stamp=stamp,badge=badge,plainOffset=plainOffset}
+    thumbs.cache[key]={path=path,w=w,h=h,used=clock(),stamp=stamp,badge=badge,plainOffset=plainOffset,quick=quick}
     s.refresh=0
     return true
 end
@@ -336,11 +351,12 @@ local function startWorker()
     thumbs.worker=worker
     local args=decoderArgs()
     for _,v in ipairs({"--vo=null","--pause","--keep-open=yes","--script="..script,
-        "--script-opts="..workerOption.."="..id,"--vf=scale="..w..":"..h..",format=bgra","--",s.source}) do
+        "--vd-lavc-skiploopfilter=all","--vd-lavc-fast=yes",
+        "--script-opts="..workerOption.."="..id,"--vf=scale="..w..":"..h..":flags=fast_bilinear,format=bgra","--",s.source}) do
         args[#args+1]=v
     end
     worker.job=mp.command_native_async({name="subprocess",args=args,playback_only=true},function()
-        for _,ext in ipairs({".req",".part",".ready"}) do os.remove(worker.base..ext) end
+        for _,ext in ipairs({".pending",".req",".part",".ready"}) do os.remove(worker.base..ext) end
         if thumbs.worker==worker then
             thumbs.worker=nil
             thumbs.cold=true
@@ -358,7 +374,7 @@ local function pollWorker()
     local ready=worker.base..".ready"
     if utils.file_info(ready) then
         local path=tempBase(ticket())..".bgra"
-        if os.rename(ready,path) and storeFrame(worker.key,path,worker.w,worker.h) then
+        if os.rename(ready,path) and storeFrame(worker.key,path,worker.w,worker.h,nil,worker.quick) then
             worker.key,worker.last=nil,now
             return
         end
@@ -367,14 +383,17 @@ local function pollWorker()
     thumbs.cold=true
     stopWorker()
 end
-local function requestFrame(key)
+local function requestFrame(key,quick)
     local worker=thumbs.worker
     if worker.key then return end
-    local req=io.open(worker.base..".req","w")
+    local pending=worker.base..".pending"
+    local req=io.open(pending,"w")
     if req then
-        req:write(tostring(key),"\n")
-        req:close()
-        worker.key,worker.last=key,now
+        local written=req:write(tostring(key),"\n",quick and "quick" or "exact","\n")
+        if not req:close() or not written then req=nil end
+    end
+    if req and os.rename(pending,worker.base..".req") then
+        worker.key,worker.quick,worker.last=key,quick,now
     else
         thumbs.cold=true
         stopWorker()
@@ -386,7 +405,7 @@ local function decode(key,background)
     local cover=type(key)=="string"
     local path=tempBase(ticket())..".bgra"
     local w,h=previewSize()
-    if cover then w,h=480,270 end
+    if cover then w,h=coverW,coverH end
     local cache=thumbs.cache
     local args=decoderArgs()
     if cover then
@@ -395,7 +414,7 @@ local function decode(key,background)
         args[#args+1]="--no-msg-color"
         args[#args+1]="--term-playing-msg=layout-duration=${=duration}"
     end
-    local filter=cover and "lavfi=[scale=480:270:force_original_aspect_ratio=increase,crop=480:270,format=bgra]"
+    local filter=cover and fmt("lavfi=[scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,format=bgra]",w,h,w,h)
         or "scale="..w..":"..h..",format=bgra"
     for _,v in ipairs({"--frames=1",cover and "--hr-seek=no" or "--hr-seek=yes",
         "--start="..(cover and "10%" or key),"--vf="..filter,"--of=rawvideo","--ovc=rawvideo",
@@ -459,35 +478,88 @@ local function preloadCovers()
         end
     end
 end
-local function syncThumbs()
-    for id in pairs(thumbs.active) do
-        if not thumbs.wanted[id] or not thumbs.cache[thumbs.wanted[id].key] then
-            cmd("overlay-remove",id)
-            thumbs.active[id]=nil
+-- mpv presents bitmap commands independently. Assemble the visible covers
+-- into one transparent sheet so a row change is a single overlay update.
+-- Scrolling within those rows only changes the crop and screen position.
+local function composeSheet(cells,cols,gap,pitch)
+    local width=cols*coverW+(cols-1)*gap
+    local rows=math.ceil(#cells/cols)
+    local height=(rows-1)*pitch+coverH
+    local path=tempBase(ticket())..".grid"
+    local out=io.open(path,"wb")
+    if not out then return end
+    local blank=string.rep("\0",coverW*4)
+    local space=string.rep("\0",gap*4)
+    local gutter=string.rep("\0",(pitch-coverH)*width*4)
+    for row=0,rows-1 do
+        if row>0 then out:write(gutter) end
+        local tiles={}
+        for col=1,cols do
+            local tile=cells[row*cols+col]
+            local file=tile and io.open(tile,"rb")
+            if file then
+                tiles[col]=file:read(coverW*coverH*4)
+                file:close()
+            end
+        end
+        local line={}
+        for y=0,coverH-1 do
+            local offset=y*coverW*4
+            for col=1,cols do
+                line[col]=tiles[col] and tiles[col]:sub(offset+1,offset+coverW*4) or blank
+            end
+            out:write(table.concat(line,space))
         end
     end
+    out:close()
+    local info=utils.file_info(path)
+    if not info or info.size~=width*height*4 then os.remove(path) return end
+    return {path=path,w=width,h=height,cells=cells,cols=cols,gap=gap,pitch=pitch}
+end
+local function queueSheet(cells,cols,x,y,w,h,gap,pitch,clipY)
+    local dx,dy=round(gap*coverW/w),round(pitch*coverH/h)
+    local last=thumbs.active[41]
+    local sheet=last and last.sheet
+    if sheet and sheet.cols==cols and sheet.gap==dx and sheet.pitch==dy and #sheet.cells==#cells then
+        for i,path in ipairs(cells) do
+            if path~=sheet.cells[i] then sheet=nil break end
+        end
+    else sheet=nil end
+    if not sheet then sheet=composeSheet(cells,cols,dx,dy) end
+    if not sheet then return end
+    local rows=math.ceil(#cells/cols)
+    thumbs.wanted[41]={sheet=sheet,x=round(x*scale),y=round(y*scale),
+        w=round((cols*w+(cols-1)*gap)*scale),h=round(((rows-1)*pitch+h)*scale),
+        cut=max(0,round(clipY*scale)-round(y*scale))}
+end
+local function syncThumbs()
     for id=40,59 do
         local req=thumbs.wanted[id]
-        if req then
-            local t=thumbs.cache[req.key]
-            if t then
-                local last=thumbs.active[id]
-                if not last or last.key~=req.key or last.x~=req.x or last.y~=req.y
-                    or last.w~=req.w or last.h~=req.h or last.cut~=req.cut then
-                    local offset=id==40 and t.plainOffset or 0
-                    -- Bitmap overlays sit above ASS, so clip the source rows
-                    -- and the destination rectangle together during scrolling.
-                    local cut=min(req.cut,req.h-1)
-                    local rows=min(t.h-1,round(cut*t.h/req.h))
-                    cmd("overlay-add",id,req.x,req.y+cut,t.path,offset+rows*t.w*4,"bgra",
-                        t.w,t.h-rows,t.w*4,req.w,req.h-cut)
+        local t=req and (req.sheet or thumbs.cache[req.key])
+        local last=thumbs.active[id]
+        if t then
+            if not last or last.path~=t.path or last.x~=req.x or last.y~=req.y
+                or last.w~=req.w or last.h~=req.h or last.cut~=req.cut then
+                local offset=id==40 and t.plainOffset or 0
+                local cut=min(req.cut or 0,req.h-1)
+                local rows=min(t.h-1,round(cut*t.h/req.h))
+                if cmd("overlay-add",id,req.x,req.y+cut,t.path,offset+rows*t.w*4,"bgra",
+                    t.w,t.h-rows,t.w*4,req.w,req.h-cut) then
+                    if last and last.sheet and last.sheet~=req.sheet then removeThumb(last.sheet) end
+                    req.path=t.path
                     thumbs.active[id]=req
+                elseif req.sheet and (not last or last.sheet~=req.sheet) then
+                    removeThumb(req.sheet)
                 end
             end
-            if not thumbs.cache[req.target] and not thumbs.failed[req.target] then
+        elseif last then clearOverlay(id) end
+        if req and not req.sheet then
+            local cached=thumbs.cache[req.target]
+            local refine=cached and cached.quick and now-thumbs.hoverSince>=.14
+            if (not cached or refine) and not thumbs.failed[req.target] then
                 if type(req.target)=="number" then startWorker() end
                 if type(req.target)=="number" and thumbs.worker then
-                    requestFrame(req.target)
+                    requestFrame(req.target,id==40 and not cached)
                 elseif not thumbs.job then
                     decode(req.target)
                 elseif id==40 and thumbs.job.background and thumbs.job.key~=req.target and not thumbs.job.cancelled then
@@ -499,6 +571,7 @@ local function syncThumbs()
             end
         end
     end
+    if thumbs.coverRequest and not thumbs.job then decode(thumbs.coverRequest) end
     preloadCovers()
 end
 
@@ -1319,6 +1392,7 @@ local function drawGrid(dt)
     if count==0 then label(W/2,y0+26,"Playlist is empty",16,5,true) end
     local first=max(0,floor((y0-slide-origin)/pitch))*cols
     local last=min(count,math.ceil((H-origin)/pitch)*cols,first+19)
+    local cells,hasCovers={},false
     for j=first+1,last do
         local slot=j-1-first
         local x=round(start+(slot%cols)*(w+gap))
@@ -1331,16 +1405,22 @@ local function drawGrid(dt)
         local focus=s.gridKeyboard and s.gridFocus==j or (not s.gridKeyboard and over)
         if focus then box(x-3,y-3,w+6,h+6,11,white,.97) end
         box(x,y,w,h,8,"191919")
-        local ready=y+h>y0 and playlistPreview(41+slot,item,x,y,w,h,y0)
-        if not ready then icon("play",x+w/2,y+h/2,32,white,.55) end
-        local tile=thumbs.cache[item.cover]
+        local key=coverKey(item)
+        local tile=thumbs.cache[key]
+        cells[slot+1]=tile and tile.path or false
+        if tile then
+            tile.used,hasCovers=now,true
+        else
+            icon("play",x+w/2,y+h/2,32,white,.55)
+            if key and not thumbs.failed[key] and not thumbs.coverRequest then thumbs.coverRequest=key end
+        end
         local duration=active and s.duration or item.duration
         if tile and tile.stamp then
             local k=w/tile.w
             local cx,cy=x+w-(8+tile.badge/2)*k,y+h-20*k
             box(cx-tile.badge*k/2,cy-12*k,tile.badge*k,24*k,4*k,black,.82)
             label(cx,cy,tile.stamp,16*k,5,true)
-        elseif not ready and duration and duration>0 then
+        elseif not tile and duration and duration>0 then
             local stamp=timecode(duration)
             local tw=select(2,fit(stamp,13))+12
             box(x+w-tw-7,y+h-26,tw,20,4,black,.82)
@@ -1368,6 +1448,9 @@ local function drawGrid(dt)
             local clip=fmt("{\\clip(0,%d,%d,%d)}",y0,W,H)
             for n=begin,#events do events[n]=clip..events[n] end
         end
+    end
+    if hasCovers then
+        queueSheet(cells,cols,start,origin+slide+first/cols*pitch,w,h,gap,pitch,y0)
     end
     if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.gridScroll,visible,rows,"offset") end
     opacity=1
@@ -1487,11 +1570,6 @@ local function drawControls()
         box(W-104,21,14,2,1,white)
         topRight=W-140
     end
-    if #s.playlist>1 and W>465 then
-        dot(topRight,26,18,black,.48)
-        button("playlist","list",topRight,26,35,"More videos")
-        topRight=topRight-46
-    end
     if W>465 or fs then button("stats","info",topRight,26,38,"Stats for nerds") end
     if not s.stats then
         local size=W<700 and 16 or 20
@@ -1605,7 +1683,8 @@ local function drawTooltip()
             local left=clamp(hot.x-42,12,W-318)
             local top=H-151
             box(left,top,306,72,10,black,.73)
-            if not playlistPreview(40,item,left+8,top+8) then icon("play",left+58,top+36,18,white,.6) end
+            local cover=coverKey(item)
+            if not cover or not preview(40,nil,left+8,top+8,100,56,cover) then icon("play",left+58,top+36,18,white,.6) end
             label(left+120,top+22,text,13,4,true)
             if key then label(left+294,top+22,key,12,6,false,white,.8) end
             local name=item.title or select(2,utils.split_path(item.filename))
@@ -1757,6 +1836,7 @@ local function dragMove(r)
 end
 local function move()
     s.mx,s.my=mp.get_mouse_pos()
+    s.mouseMoved=true
     s.gridKeyboard=false
     wake()
     if not W then return end
@@ -1891,10 +1971,14 @@ local function render()
     if s.fast or (s.drag and s.drag.fast) then flash("2×","next") end
     local lower=Y>H-127 and X>=0 and X<=W
     pollWorker()
-    -- Warm a local decoder once as the pointer approaches the timeline.
-    if opts.thumbnails and s.source and not s.panel and not s.menu and lower and not s.wasLower then
+    -- Hide decoder startup behind file opening or the first pointer movement.
+    if opts.thumbnails and s.source and not s.panel and not s.menu and
+        ((opts.preloadThumbnails and ((not thumbs.warmed and s.duration>0) or s.mouseMoved))
+        or (lower and not s.wasLower)) then
         startWorker()
+        thumbs.warmed=true
     end
+    s.mouseMoved=false
     s.wasLower=lower
     local paused=native("pause")
     local visible=not s.panel and (s.menu or drag or now-s.last<(paused and opts.pauseHideDelay or opts.hideDelay)
@@ -1905,7 +1989,7 @@ local function render()
     if idle and not drag and not s.menu and not s.stats and not s.flash
         and not s.skip and not s.margin and not (thumbs.worker and thumbs.worker.key) and now-s.last>.55
         and now<(s.refresh or 0) and W==overlay.res_x and H==overlay.res_y then return end
-    events,hits,hot,thumbs.wanted={},{},nil,{}
+    events,hits,hot,thumbs.wanted,thumbs.coverRequest={},{},nil,{},nil
     s.refresh=now+.12
     s.fade=animate(s.fade,visible,dt,.18)
     liftCaptions(s.fade>.4 and not s.panel)

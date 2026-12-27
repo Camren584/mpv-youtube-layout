@@ -100,7 +100,7 @@ Click the bottom center arrow or press **V** or **P**. The playlist slides up ov
 
 The grid adapts from three columns to one as the window narrows. It uses your mpv playlist, including files added by playlist helpers. Hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Very narrow windows omit the paired buttons.
 
-Once playback starts, mpv prepares thumbnails for up to 24 nearby local entries in the background, starting with the current row. The loading window follows you as you scroll. Switching videos reuses cached images. If you open the playlist immediately or jump a long way, a few images may still be loading. Set `preloadThumbnails=no` for on-demand previews only.
+Once playback starts, mpv prepares thumbnails for up to 24 nearby local entries in the background, starting with the current row. As you scroll, the player moves the visible thumbnails together and prepares the next rows. Switching videos reuses cached images. If you open the playlist immediately or jump a long way, a few images may still be loading. Set `preloadThumbnails=no` to load covers on demand.
 
 ### Settings and captions
 
@@ -117,7 +117,8 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 
 ## Media and platform support
 
-- For local seek previews, the controller starts a silent mpv decoder as the pointer approaches the timeline, reuses it while scrubbing and closes it after ten idle seconds. Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. The playlist decodes one local cover at a time. It keeps up to 32 temporary covers separately from up to 32 seek frames. Closing mpv clears both caches.
+- For local seek previews, the controller starts a silent mpv decoder in the background and closes it after ten idle seconds. With `preloadThumbnails=no`, it waits until you approach the timeline. While you scrub, a cached image or nearby keyframe appears first. When you stop, mpv refines the preview at the selected half-second mark. Clicking or dragging still seeks to the time you chose.
+- Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. The playlist decodes one local cover at a time. It keeps up to 32 temporary covers separately from up to 32 seek frames. Closing mpv clears both caches.
 - The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. Set `thumbnails=no` to keep the timeline timestamps and disable preview processes.
 - Chapters use the file's chapter list.
 - The floating action row provides loop, screenshot, transcript, copy, chapters, miniplayer and more options. There is no account integration, voting, comments, shopping or cloud transcription. Clipboard, dragging and window placement depend on platform support.

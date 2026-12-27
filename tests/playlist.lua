@@ -22,6 +22,23 @@ end
 local function key(k) mp.commandv("keypress",k) end
 local function move(x,y) mp.commandv("mouse",x,y) end
 local function click() key("MBTN_LEFT") end
+-- The generated test pattern has bright color bars in every thumbnail.
+-- At this window size at least one card height remains in each column
+-- below the header, even when both ends of the grid are clipped.
+local function coversVisible()
+    local f=mp.command_native({"screenshot-raw","window","bgra"})
+    if not f or f.format~="bgra" or f.w~=1280 or f.h~=720 then return false end
+    for _,x in ipairs({170,586,1002}) do
+        local lit=0
+        for y=235,716,3 do
+            local offset=y*f.stride+x*4
+            local b,g,r=f.data:byte(offset+1,offset+3)
+            if math.max(r,g,b)>62 then lit=lit+1 end
+        end
+        if lit<55 then return false end
+    end
+    return true
+end
 local started=false
 mp.register_event("file-loaded",function()
     if started then return end
@@ -61,7 +78,14 @@ mp.register_event("file-loaded",function()
         key("v")
     end)
     after(.55,function() for i=1,9 do key("WHEEL_DOWN") end end)
-    after(.55,function() move(220,420) end)
+    local visible=true
+    for i=1,6 do
+        after(.045,function() visible=coversVisible() and visible end)
+    end
+    after(.28,function()
+        check("covers stay visible while scrolling",visible)
+        move(220,420)
+    end)
     after(.15,click)
     after(.8,function()
         check("scroll to last row and play",mp.get_property_number("playlist-pos")==9)
