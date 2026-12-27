@@ -100,7 +100,9 @@ When paused, the controls fade after three seconds of inactivity, even if the po
 
 ### More videos
 
-Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Scroll smoothly with the wheel or drag the scrollbar. Click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
+Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Use the wheel for small movements or drag the scrollbar to jump through the list. Click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
+
+Each wheel notch moves about a fifth of a row. To adjust this, set `playlistScrollStep` in `script-opts/mpv-youtube-layout.conf` to a value from `0.01` to `1`. Try `0.15` for finer movement or `0.42` for the previous speed. This only affects More videos.
 
 ![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg)
 
@@ -144,6 +146,7 @@ pauseHideDelay=3
 skipBy=5
 skipByMore=10
 volumeStep=5
+playlistScrollStep=0.21
 shortcuts=yes
 showShortcutTooltip=yes
 showChapterTooltip=yes
@@ -174,7 +177,7 @@ mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-pass
 mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
 
-The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks.
+The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, wheel distance, clicks on clipped rows, cover visibility during scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks.
 
 To test resume behavior, use a local video with embedded EIA-608 captions. Replace `video.mp4` and `120` with the file and a timestamp in seconds in the middle of a dialogue line. The test compares the caption on opening and after an exact seek with the line shown during uninterrupted playback. If the captions are the first subtitle track, it also checks enabling them with **C** while paused.
 

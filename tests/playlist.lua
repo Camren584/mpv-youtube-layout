@@ -45,8 +45,14 @@ mp.register_event("file-loaded",function()
     started=true
     for i=2,12 do mp.commandv("loadfile",mp.get_property("path"),"append") end
     local first
-    local t=0
-    local function after(d,fn) t=t+d mp.add_timeout(t,fn) end
+    -- A window capture can block on the video output. Space the next action
+    -- from completion so slow captures don't bunch up later wheel events.
+    local steps={}
+    local function after(d,fn) steps[#steps+1]={d,fn} end
+    local function nextStep()
+        local step=table.remove(steps,1)
+        if step then mp.add_timeout(step[1],function() step[2]() nextStep() end) end
+    end
     after(1.8,function()
         local w,h=mp.get_osd_size()
         check("window size",w==1280 and h==720)
@@ -71,18 +77,27 @@ mp.register_event("file-loaded",function()
         key("ESC") key("v")
     end)
     after(.55,function() key("WHEEL_DOWN") end)
-    after(.5,function() move(220,145) end)
+    -- At 0.21 rows per notch, the first row starts at y=156 and the
+    -- second at y=501. The old 0.42 step put the second row at y=428.
+    after(.5,function() move(590,455) end)
     after(.15,click)
-    after(.5,function()
+    after(.8,function()
+        check("one notch stays on the first row",mp.get_property_number("playlist-pos")==1)
+        key("v")
+    end)
+    after(.55,function() for i=1,3 do key("WHEEL_DOWN") end end)
+    after(.6,function() move(220,145) end)
+    after(.15,click)
+    after(.8,function()
         check("partial row click",mp.get_property_number("playlist-pos")==0)
         key("v")
     end)
-    after(.55,function() for i=1,9 do key("WHEEL_DOWN") end end)
+    after(.55,function() for i=1,15 do key("WHEEL_DOWN") end end)
     local visible=true
     for i=1,6 do
         after(.045,function() visible=coversVisible() and visible end)
     end
-    after(.28,function()
+    after(.65,function()
         check("covers stay visible while scrolling",visible)
         move(220,420)
     end)
@@ -92,5 +107,6 @@ mp.register_event("file-loaded",function()
         check("reuse cached cover across files",first~=nil and first==cover())
         mp.commandv("quit",failures)
     end)
+    nextStep()
 end)
-mp.add_timeout(20,function() mp.commandv("quit",99) end)
+mp.add_timeout(30,function() mp.commandv("quit",99) end)

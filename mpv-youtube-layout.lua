@@ -7,6 +7,7 @@ local opts = {
     scale = 1, hideDelay = 2.6, pauseHideDelay = 3, skipBy = 5, skipByMore = 10, volumeStep = 5,
     showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true, preloadThumbnails = true,
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
+    playlistScrollStep = .21,
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,
     font = "Arial", seekbarFgColor = "3300FF",
     preferEnglishDialogue = true, repairClosedCaptions = true,
@@ -478,59 +479,109 @@ local function preloadCovers()
         end
     end
 end
--- mpv presents bitmap commands independently. Assemble the visible covers
--- into one transparent sheet so a row change is a single overlay update.
--- Scrolling within those rows only changes the crop and screen position.
-local function composeSheet(cells,cols,gap,pitch)
-    local width=cols*coverW+(cols-1)*gap
-    local rows=math.ceil(#cells/cols)
-    local height=(rows-1)*pitch+coverH
-    local path=tempBase(ticket())..".grid"
-    local out=io.open(path,"wb")
-    if not out then return end
-    local blank=string.rep("\0",coverW*4)
-    local space=string.rep("\0",gap*4)
-    local gutter=string.rep("\0",(pitch-coverH)*width*4)
-    for row=0,rows-1 do
-        if row>0 then out:write(gutter) end
-        local tiles={}
-        for col=1,cols do
-            local tile=cells[row*cols+col]
-            local file=tile and io.open(tile,"rb")
-            if file then
-                tiles[col]=file:read(coverW*coverH*4)
-                file:close()
-            end
-        end
-        local line={}
-        for y=0,coverH-1 do
-            local offset=y*coverW*4
-            for col=1,cols do
-                line[col]=tiles[col] and tiles[col]:sub(offset+1,offset+coverW*4) or blank
-            end
-            out:write(table.concat(line,space))
+-- One bitmap keeps all columns moving together. Retain nearby rows in a
+-- bounded file while the grid is open. Only changed rows need interleaving.
+local function writeRow(sheet,slot,cells,first)
+    local tiles={}
+    for col=1,sheet.cols do
+        local path=cells[first+col]
+        if path then
+            local file=io.open(path,"rb")
+            if not file then return false end
+            local pixels=file:read(coverW*coverH*4)
+            file:close()
+            if not pixels or #pixels~=coverW*coverH*4 then return false end
+            tiles[col]=pixels
         end
     end
-    out:close()
-    local info=utils.file_info(path)
-    if not info or info.size~=width*height*4 then os.remove(path) return end
-    return {path=path,w=width,h=height,cells=cells,cols=cols,gap=gap,pitch=pitch}
+    local out=io.open(sheet.path,sheet.version==0 and "wb" or "r+b")
+    if not out then return false end
+    out:setvbuf("full",262144)
+    local ok=out:seek("set",slot*sheet.pitch*sheet.w*4)
+    local blank=string.rep("\0",coverW*4)
+    local space=string.rep("\0",sheet.gap*4)
+    local line={}
+    for y=0,coverH-1 do
+        local offset=y*coverW*4
+        for col=1,sheet.cols do
+            local tile=tiles[col]
+            line[col]=tile and tile:sub(offset+1,offset+coverW*4) or blank
+        end
+        if not ok or not out:write(table.concat(line,space)) then ok=false break end
+    end
+    if not out:close() or not ok then return false end
+    for col=1,sheet.cols do
+        sheet.cells[slot*sheet.cols+col]=cells[first+col] or false
+    end
+    return true
 end
-local function queueSheet(cells,cols,x,y,w,h,gap,pitch,clipY)
+-- Use idle frames to interleave one nearby row of already decoded covers.
+-- No extra decodes or bitmap uploads are needed to warm the grid.
+local function warmRow(sheet,slot,rows)
+    local cols=sheet.cols
+    local capacity=floor(32/cols)
+    for distance=1,capacity do
+        for _,index in ipairs({slot+rows-1+distance,slot-distance}) do
+            local first=(sheet.base+index)*cols
+            if index>=0 and index<capacity and first<#s.playlist and sheet.cells[index*cols+1]==nil then
+                local cells={}
+                for col=1,cols do
+                    local item=s.playlist[first+col]
+                    if not item then break end
+                    local tile=thumbs.cache[item.cover or item.filename]
+                    if not tile then break end
+                    cells[col]=tile.path
+                end
+                if #cells==min(cols,#s.playlist-first) then
+                    writeRow(sheet,index,cells,0)
+                    return
+                end
+            end
+        end
+    end
+end
+local function queueSheet(cells,cols,row,x,y,w,h,gap,pitch,clipY)
     local dx,dy=round(gap*coverW/w),round(pitch*coverH/h)
+    local rows=math.ceil(#cells/cols)
+    -- Crop at both edges before sending the bitmap to mpv. A clipped row
+    -- must move by the same number of screen pixels as its title and hitbox.
+    local top=round(y*scale)
+    local height=round(((rows-1)*pitch+h)*scale)
+    local from=max(0,round(clipY*scale)-top)
+    local to=min(height,round(H*scale)-top)
+    if to<=from then return end
     local last=thumbs.active[41]
     local sheet=last and last.sheet
-    if sheet and sheet.cols==cols and sheet.gap==dx and sheet.pitch==dy and #sheet.cells==#cells then
-        for i,path in ipairs(cells) do
-            if path~=sheet.cells[i] then sheet=nil break end
+    -- Leave room for reverse scrolling and cap the file at 32 tiles plus
+    -- gutters, regardless of the length of the playlist.
+    if not sheet or sheet.cols~=cols or sheet.gap~=dx or sheet.pitch~=dy
+        or row<sheet.base or (row+rows-sheet.base)*cols>32 then
+        local base=max(0,min(row-3,math.ceil(#s.playlist/cols)-floor(32/cols)))
+        sheet={path=tempBase(ticket())..".grid",base=base,cells={},version=0,
+            cols=cols,w=cols*coverW+(cols-1)*dx,gap=dx,pitch=dy}
+    end
+    local slot=row-sheet.base
+    for r=0,rows-1 do
+        for col=1,cols do
+            if sheet.cells[(slot+r)*cols+col]~=(cells[r*cols+col] or false) then
+                if not writeRow(sheet,slot+r,cells,r*cols) then
+                    if not last or last.sheet~=sheet then removeThumb(sheet) end
+                    return
+                end
+                sheet.version=sheet.version+1
+                break
+            end
         end
-    else sheet=nil end
-    if not sheet then sheet=composeSheet(cells,cols,dx,dy) end
-    if not sheet then return end
-    local rows=math.ceil(#cells/cols)
-    thumbs.wanted[41]={sheet=sheet,x=round(x*scale),y=round(y*scale),
-        w=round((cols*w+(cols-1)*gap)*scale),h=round(((rows-1)*pitch+h)*scale),
-        cut=max(0,round(clipY*scale)-round(y*scale))}
+    end
+    if opts.preloadThumbnails and s.grid==1 and s.gridScroll==s.offset and not s.drag
+        and last and last.sheet==sheet and last.version==sheet.version then
+        warmRow(sheet,slot,rows)
+    end
+    local pixels=(rows-1)*dy+coverH
+    local cut=min(pixels-1,round(from*pixels/height))
+    thumbs.wanted[41]={sheet=sheet,version=sheet.version,x=round(x*scale),y=top+from,
+        offset=(slot*dy+cut)*sheet.w*4,lines=max(1,round(to*pixels/height)-cut),
+        w=round((cols*w+(cols-1)*gap)*scale),h=to-from}
 end
 local function syncThumbs()
     for id=40,59 do
@@ -539,12 +590,11 @@ local function syncThumbs()
         local last=thumbs.active[id]
         if t then
             if not last or last.path~=t.path or last.x~=req.x or last.y~=req.y
-                or last.w~=req.w or last.h~=req.h or last.cut~=req.cut then
-                local offset=id==40 and t.plainOffset or 0
-                local cut=min(req.cut or 0,req.h-1)
-                local rows=min(t.h-1,round(cut*t.h/req.h))
-                if cmd("overlay-add",id,req.x,req.y+cut,t.path,offset+rows*t.w*4,"bgra",
-                    t.w,t.h-rows,t.w*4,req.w,req.h-cut) then
+                or last.w~=req.w or last.h~=req.h or last.offset~=req.offset
+                or last.lines~=req.lines or last.version~=req.version then
+                local offset=req.offset or (id==40 and t.plainOffset) or 0
+                if cmd("overlay-add",id,req.x,req.y,t.path,offset,"bgra",
+                    t.w,req.lines or t.h,t.w*4,req.w,req.h) then
                     if last and last.sheet and last.sheet~=req.sheet then removeThumb(last.sheet) end
                     req.path=t.path
                     thumbs.active[id]=req
@@ -571,8 +621,6 @@ local function syncThumbs()
             end
         end
     end
-    if thumbs.coverRequest and not thumbs.job then decode(thumbs.coverRequest) end
-    preloadCovers()
 end
 
 local function statsRows()
@@ -1108,7 +1156,7 @@ local function scrollBar(x,y,height,offset,visible,total,kind)
     box(x-2,y,4,height,2,white,.09)
     box(x-2,pos,4,h,2,white,.65)
     if region("scroll",x-6,y,12,height) then
-        hot.scroll={kind=kind,y=y,h=h,range=height-h,count=total-visible}
+        hot.scroll={kind=kind,y=y,h=h,top=pos,range=height-h,count=total-visible}
     end
 end
 local function filterEnabled(name)
@@ -1430,6 +1478,27 @@ local function chapterLoop(index,t,stop)
         seek(t)
     end
 end
+-- Exact critically damped motion in rows. Retain velocity between wheel
+-- ticks, but stop immediately on reversal, a scrollbar grab or a resize.
+local function scrollGrid(dt,pitch)
+    local distance=s.offset-s.gridScroll
+    if (s.drag and s.drag.scroll) or abs(distance)*pitch*scale<.5 then
+        s.gridScroll,s.gridVelocity=s.offset,0
+        return
+    end
+    local speed=s.gridVelocity or 0
+    if speed*distance<0 then speed=0 end
+    local rate=22
+    dt=min(dt,1/30)
+    local decay=math.exp(-rate*dt)
+    -- Limit acceleration on large bursts without losing the destination.
+    local travel=clamp(distance,-.55,.55)
+    local step=(rate*travel-speed)*dt
+    local remaining=(travel+step)*decay
+    s.gridScroll=s.gridScroll+travel-remaining
+    s.gridVelocity=(speed+rate*step)*decay
+    if remaining*travel<=0 then s.gridScroll,s.gridVelocity=s.offset,0 end
+end
 -- Use the whole video as the backdrop. Rows scroll independently of the
 -- opening animation, so the selected card stays in view after a resize.
 local function drawGrid(dt)
@@ -1448,20 +1517,15 @@ local function drawGrid(dt)
     if s.gridCols~=cols or s.gridRows~=visible then
         s.gridCols,s.gridRows=cols,visible
         s.offset=clamp(floor((s.gridFocus-1)/cols),0,max(0,rows-visible))
-        s.gridScroll=s.offset
+        s.gridScroll,s.gridVelocity=s.offset,0
     end
-    s.offset=clamp(s.offset,0,max(0,rows-visible))
-    -- Keep target and displayed positions separate. Retarget wheel bursts
-    -- from the current position, independent of the screen refresh rate.
-    local distance=s.offset-s.gridScroll
-    if abs(distance)*pitch<.5 or (s.drag and s.drag.scroll) then
-        s.gridScroll=s.offset
-    else
-        s.gridScroll=s.gridScroll+distance*(1-math.exp(-20*dt))
-    end
+    local limit=max(0,rows-visible)
+    s.offset=clamp(s.offset,0,limit)
+    if s.gridScroll>limit then s.gridScroll,s.gridVelocity=limit,0 end
+    scrollGrid(dt,pitch)
     local progress=1-(1-s.grid)^3
     local slide=round((H+65)*(1-progress))
-    local origin=top-round(s.gridScroll*pitch)
+    local origin=top-round(s.gridScroll*pitch*scale)/scale
     local y0=max(min(top,compact and 52 or 72),origin)+slide
     local open=s.panel=="playlist"
     opacity=progress
@@ -1479,13 +1543,14 @@ local function drawGrid(dt)
     local first=max(0,floor((y0-slide-origin)/pitch))*cols
     local last=min(count,math.ceil((H-origin)/pitch)*cols,first+19)
     local cells,hasCovers={},false
+    local current=num("playlist-pos",-1)+1
     for j=first+1,last do
         local slot=j-1-first
         local x=round(start+(slot%cols)*(w+gap))
         local y=origin+slide+floor((j-1)/cols)*pitch
         local begin=#events+1
         local item=s.playlist[j]
-        local active=j==num("playlist-pos",-1)+1
+        local active=j==current
         local hitTop=max(y,y0)
         local over=open and hitTop<H and region("entry"..j,x,hitTop,w,y+pitch-10-hitTop,function() playCard(j) end)
         local focus=s.gridKeyboard and s.gridFocus==j or (not s.gridKeyboard and over)
@@ -1536,7 +1601,7 @@ local function drawGrid(dt)
         end
     end
     if hasCovers then
-        queueSheet(cells,cols,start,origin+slide+first/cols*pitch,w,h,gap,pitch,y0)
+        queueSheet(cells,cols,first/cols,start,origin+slide+first/cols*pitch,w,h,gap,pitch,y0)
     end
     if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.gridScroll,visible,rows,"offset") end
     opacity=1
@@ -1910,11 +1975,16 @@ local function dragMove(r)
         else r.t=clamp((X-12)/(W-24),0,1)*s.duration end
     elseif r.scroll then
         local b=r.scroll
-        local pos=clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count
         if b.kind=="offset" and s.panel=="playlist" then
-            s.offset,s.gridScroll=pos,pos
+            -- Hold the point where the user grabbed the thumb. Clicks
+            -- outside it still center the thumb at the pointer.
+            if not b.grab then
+                b.grab=Y>=b.top and Y<=b.top+b.h and Y-b.top or b.h/2
+            end
+            local pos=clamp((Y-b.y-b.grab)/max(1,b.range),0,1)*b.count
+            s.offset,s.gridScroll,s.gridVelocity=pos,pos,0
             s.gridFocus=round(pos)*s.gridCols+1
-        else s[b.kind]=round(pos) end
+        else s[b.kind]=round(clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count) end
     elseif r.id=="video" and not r.fast and (abs(X-r.x)>5 or abs(Y-r.y)>5) then
         s.drag=nil
         if builtinDrag and not native("fullscreen") and native("window-dragging") then cmd("begin-vo-dragging") end
@@ -1991,7 +2061,8 @@ local function wheel(dir,amount)
         s.gridKeyboard=false
         local cols=s.gridCols or gridColumns()
         local limit=max(0,math.ceil(#s.playlist/cols)-(s.gridRows or 1))
-        s.offset=clamp(s.offset-dir*.42*(amount or 1),0,limit)
+        local step=clamp(opts.playlistScrollStep,.01,1)
+        s.offset=clamp(s.offset-dir*step*(amount or 1),0,limit)
         s.gridFocus=round(s.offset)*cols+1
     elseif s.panel and X>W-344 then s.offset=max(0,s.offset-dir)
     elseif r and r.id=="seek" then skip(dir*opts.skipBy)
@@ -2114,12 +2185,16 @@ local function render()
     if id~=s.hover then s.hover,s.hoverAt=id,now end
     drawTooltip()
     drawFlash()
-    syncThumbs()
     local data=table.concat(events,"\n")
+    -- Submit the bitmap and labels back to back. Starting a decoder between
+    -- them can leave the titles one frame behind the moving covers.
+    syncThumbs()
     if overlay.data~=data or overlay.res_x~=W or overlay.res_y~=H then
         overlay.res_x,overlay.res_y,overlay.data=W,H,data
         overlay:update()
     end
+    if thumbs.coverRequest and not thumbs.job then decode(thumbs.coverRequest) end
+    preloadCovers()
 end
 
 local function cleanup(keepCovers)
