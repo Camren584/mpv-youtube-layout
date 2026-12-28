@@ -81,7 +81,13 @@ If you start mpv with a custom configuration directory, use that directory inste
 
 - **Fresh install** — Copy `mpv.conf`, `scripts` and `script-opts` from the extracted ZIP directly into the empty configuration folder.
 - **Existing mpv setup** — Copy only [mpv-youtube-layout.lua](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) into `scripts`. Create that subfolder if needed. Set `osc=no` in your active `mpv.conf`. Keep the rest of your configuration.
-- **Upgrading** — Replace only the controller file. Move any older controller, legacy thumbnail server and standalone `prefer-english-dialogue.lua` outside `scripts` to avoid duplicates. If you customized an earlier options file, rename it to `script-opts/mpv-youtube-layout.conf`. Playlist helpers such as `autoload.lua` can stay.
+- **Upgrading** — Replace only `scripts/mpv-youtube-layout.lua` and restart mpv. **Keep your existing `script-opts/mpv-youtube-layout.conf`.** The Lua script supplies defaults for any settings missing from your file.
+
+In your existing file, add `fontScale=1.35` for larger text or `useSystemScroll=no` for three lines per wheel notch. If you previously set a positive `playlistScrollStep`, change it to `0` for `useSystemScroll` to take effect.
+
+The [updated settings template](script-opts/mpv-youtube-layout.conf) is optional. Its lines starting with `#` are comments. If you prefer the new template, back up your current file and copy your customized settings into the new one.
+
+If you’re upgrading from an older layout, move any previous controller, legacy thumbnail server and standalone `prefer-english-dialogue.lua` outside `scripts` to avoid duplicates. If your options file has an older name, rename it to `script-opts/mpv-youtube-layout.conf`. Playlist helpers such as `autoload.lua` can stay.
 
 The [starter configuration](mpv.conf.example) uses these settings.
 
