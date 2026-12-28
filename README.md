@@ -4,9 +4,13 @@ A YouTube-style controller for mpv with a slide-up playlist, seek previews, a sp
 
 **[Download the install ZIP](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip)** · [Lua only](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) · [Release notes](https://github.com/Camren584/mpv-youtube-layout/releases/latest) · [Install](#install) · [Shortcuts](#playback) · [Options](#options)
 
-![Windowed player with the expanded volume slider, theater mode and fullscreen controls](docs/player.jpg)
+## Demo
 
-[Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Quality](docs/quality.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
+Watch the 44-second walkthrough of seek previews, playback controls, the playlist and the floating miniplayer.
+
+https://github.com/user-attachments/assets/640e2280-54aa-4aac-8da7-b08263473abe
+
+[Player](docs/player.jpg) · [Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Quality](docs/quality.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
 
 ## Install
 
