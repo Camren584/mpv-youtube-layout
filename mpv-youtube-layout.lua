@@ -4,7 +4,7 @@ local mp = require "mp"
 local utils = require "mp.utils"
 local assdraw = require "mp.assdraw"
 local opts = {
-    scale = 1, hideDelay = 2.6, pauseHideDelay = 3, skipBy = 5, skipByMore = 10, volumeStep = 5,
+    scale = 1, fontScale = 1, hideDelay = 2.6, pauseHideDelay = 3, skipBy = 5, skipByMore = 10, volumeStep = 5,
     showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true, preloadThumbnails = true,
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
     useSystemScroll = true, playlistScrollStep = 0, -- positive row fractions override system scrolling
@@ -69,6 +69,7 @@ if token and token:match("^%d+%-%d+%-%d+$") then
     return
 end
 require("mp.options").read_options(opts,layout)
+local function fontScale() return clamp(opts.fontScale,.5,2) end
 
 local function timecode(t)
     t = max(0, floor(t or 0))
@@ -77,13 +78,21 @@ local function timecode(t)
 end
 local function clean(s) return tostring(s or ""):gsub("[%c]+"," "):gsub("^%s+",""):gsub("%s+$","") end
 -- Measure in ems, without splitting UTF-8 characters when shortening a title.
-local function fit(s, size, limit)
+local function fit(s, size, limit, bold)
+    size = size * fontScale()
     s = clean(s)
     local w = 0
+    local mul = bold and 1.08 or 1
     for i,c in s:gmatch("()([%z\1-\127\194-\244][\128-\191]*)") do
-        local em = c:match("[ilI'.,:!| ]") and .29 or c:match("[mwMW@]") and .89
-            or #c >= 3 and 1 or c:match("%u") and .72 or .565
-        w = w + em*size
+        local em = c:match("[iljI'.,:;!| ]") and .28
+            or c:match("[ft()%-%/%[%]]") and .34
+            or c=="r" and .38
+            or c:match("[mwMW@%%]") and .88
+            or #c >= 3 and 1
+            or c:match("%u") and .67
+            or (c:match("%d") or c=="+") and .56
+            or .53
+        w = w + em*size*mul
         if limit and w > limit - size then return s:sub(1,i-1).."…",limit end
     end
     return s,w
@@ -147,7 +156,7 @@ local function label(x,y,str,size,align,bold,c,a,shadow)
         escapeCount=escapeCount+1
     end
     events[#events+1]=fmt("{\\an%d\\pos(%.2f,%.2f)\\q2\\fn%s\\fs%.2f\\b%d\\bord0\\shad0%s%s}%s",
-        align or 5,x,y,opts.font,size*1.12,bold and 1 or 0,color(c,a),
+        align or 5,x,y,opts.font,size*1.12*fontScale(),bold and 1 or 0,color(c,a),
         shadow and "\\shad1\\4a&H80&" or "",escaped[str])
 end
 
@@ -240,7 +249,7 @@ local function flushThumbs(keepCovers)
 end
 -- mpv composites BGRA above ASS. Cut out a small rounded window for the
 -- time label as well as the corners, once per decoded cover.
-local function roundTile(path,w,h,badge)
+local function roundTile(path,w,h,badge,badgeH)
     local file=io.open(path,"r+b")
     if not file then return end
     local r=round(min(w,h)*.06)
@@ -267,10 +276,10 @@ local function roundTile(path,w,h,badge)
             if file:write(plain) then plainOffset=w*h*4 end
         end
         local line=string.rep("\0",badge*4)
-        for j=0,23 do
-            local d=max(0,3.5-min(j,23-j))
+        for j=0,badgeH-1 do
+            local d=max(0,3.5-min(j,badgeH-1-j))
             local cut=round(4-math.sqrt(16-d*d))
-            file:seek("set",((h-32+j)*w+w-8-badge+cut)*4)
+            file:seek("set",((h-8-badgeH+j)*w+w-8-badge+cut)*4)
             file:write(line:sub(1,(badge-2*cut)*4))
         end
     end
@@ -346,9 +355,11 @@ local function storeFrame(key,path,w,h,duration,quick)
         thumbs.cache[oldest]=nil
     end
     local stamp=duration and duration>0 and timecode(duration)
-    local badge=stamp and round(select(2,fit(stamp,16)))+14
-    local plainOffset=roundTile(path,w,h,badge)
-    thumbs.cache[key]={path=path,w=w,h=h,used=clock(),stamp=stamp,badge=badge,plainOffset=plainOffset,quick=quick}
+    local badge=stamp and round(select(2,fit(stamp,16,nil,true)))+14
+    local badgeH=stamp and max(24,round(20*fontScale()))
+    local plainOffset=roundTile(path,w,h,badge,badgeH)
+    thumbs.cache[key]={path=path,w=w,h=h,used=clock(),stamp=stamp,badge=badge,badgeH=badgeH,
+        plainOffset=plainOffset,quick=quick}
     s.refresh=0
     return true
 end
@@ -1338,7 +1349,7 @@ local function sliderSpeed(f)
     return f<=normal and .25+.75*f/normal or 1+2*(f-normal)/(1-normal)
 end
 local function drawSpeedMenu()
-    local w,h=min(330,W-24),min(250,H-76)
+    local w,h=min(max(330,round(230*fontScale())),W-24),min(max(250,round(170*fontScale())),H-76)
     local x=W-w-12
     opacity=clamp((now-s.opened)*8,0,1)
     local y=H-62-h+8*(1-opacity)
@@ -1374,37 +1385,41 @@ local function drawSpeedMenu()
         local top=y+183*unit
         local hover=region("rowPreset"..i,left,top,pw,32*unit,function() speed(preset) end)
         box(left,top,pw,32*unit,16,white,hover and .3 or v==preset and .21 or .11)
-        label(left+pw/2,top+16*unit,fmt(preset==1.25 and "%.2f" or "%.1f",preset),12,5,true)
-        if i==1 then label(left+pw/2,y+226*unit,"Normal",10,5,true,white,.74) end
+        local factor=min(fontScale(),pw/32,unit*1.45)/fontScale()
+        label(left+pw/2,top+16*unit,fmt(preset==1.25 and "%.2f" or "%.1f",preset),12*factor,5,true)
+        if i==1 then label(left+pw/2,y+226*unit,"Normal",10*factor,5,true,white,.74) end
     end
     opacity=1
 end
 local headings={audio="Audio track",sub="Subtitles/CC",sleep="Sleep timer",video="Quality"}
 local function qualityLabel(x,y,value,badge,auto,right,limit)
+    local fk=max(1,fontScale())
     local main,width=fit((auto and "Auto (" or "")..value,14,limit)
-    local endWidth=auto and 6 or 0
+    local endWidth=auto and round(6*fk) or 0
     if right then
-        x=x-(badge and 18 or 0)-endWidth
+        x=x-(badge and round(18*fk) or 0)-endWidth
         label(x,y,main,14,6)
     else
         label(x,y,main,14,4)
         x=x+width
     end
     if badge then
-        label(x+2,y-5,badge,10,4,true,white,.8)
-        x=x+18
+        label(x+2,y-round(5*fk),badge,10,4,true,white,.8)
+        x=x+round(18*fk)
     end
     if auto then label(x,y,")",14,4) end
 end
 local function drawMenu()
     if s.menu=="speed" then return drawSpeedMenu() end
+    local fk=max(1,fontScale())
     local context=s.menu=="context"
     local heading=headings[s.menu]
     local rows=menuRows()
-    local rh=context and 40 or 48
-    local top=heading and 53 or 8
+    local rh=context and max(40,round(32*fk)) or max(48,round(40*fk))
+    local top=heading and max(53,round(44*fk)) or 8
     local count=clamp(floor((H-top-85)/rh),1,#rows)
-    local w=min(W-24,context and 324 or s.menu=="video" and 262 or s.menu=="settings" and 342 or 306)
+    local baseW=context and 356 or s.menu=="video" and 262 or s.menu=="settings" and 342 or 306
+    local w=min(W-24,round(baseW*(fk>1.1 and fk/1.1 or 1)))
     local h=count*rh+top+8
     local x=clamp(s.menuX or W-12-w,12,W-w-12)
     local y=clamp(s.menuY or H-62-h,8,H-h-62)
@@ -1415,10 +1430,11 @@ local function drawMenu()
     region("menu",x,y,w,h)
     box(x,y,w,h,13,black,.65)
     if heading then
-        if region("back",x,y,w,48,function() menu("settings") end,"Back") then box(x+3,y+3,w-6,42,10,white,.12) end
-        icon("back",x+23,y+24,15)
-        label(x+44,y+24,heading,15,4,true)
-        box(x,y+48,w,1,0,white,.19)
+        local bh=top-5
+        if region("back",x,y,w,bh,function() menu("settings") end,"Back") then box(x+3,y+3,w-6,bh-6,10,white,.12) end
+        icon("back",x+23,y+bh/2,15)
+        label(x+44,y+bh/2,heading,15,4,true)
+        box(x,y+bh,w,1,0,white,.19)
     end
     for i=1,count do
         local j=i+s.page
@@ -1429,18 +1445,21 @@ local function drawMenu()
         icon(r.ico,x+28,cy,r.ico=="check" and 16 or 23)
         local hint=r.id and s.hints[r.id]
         local value=type(r.value)=="string" and r.value or ""
-        local text=fit(r.name,14,r.sub and w-148 or w-55-(r.value~=nil and 65 or hint and 65 or 0))
+        local start=s.menu=="settings" and 64 or 48
+        local reserved=r.sub and 90 or r.value~=nil and 70 or hint and select(2,fit(hint,12))+30 or 16
+        local text,nameW=fit(r.name,14,w-start-reserved)
         if s.menu=="video" then
-            qualityLabel(x+44,cy-(r.detail and 8 or 0),r.name,r.badge,false,false,w-84)
-            if r.detail then label(x+44,cy+9,fit(r.detail,12,w-68),12,4,false,white,.76) end
+            qualityLabel(x+44,cy-(r.detail and round(8*fk) or 0),r.name,r.badge,false,false,w-84)
+            if r.detail then label(x+44,cy+round(9*fk),fit(r.detail,12,w-68),12,4,false,white,.76) end
         else
-            label(x+(s.menu=="settings" and 64 or 48),cy,text,14,4)
+            label(x+start,cy,text,14,4)
         end
         if r.sub then
+            local room=w-start-nameW-50
             if r.ico=="quality" then
-                qualityLabel(x+w-36,cy,value,r.badge,r.auto,true,w-164)
+                qualityLabel(x+w-36,cy,value,r.badge,r.auto,true,room-(r.badge and 18*fk or 0)-(r.auto and 6*fk or 0))
             else
-                label(x+w-35,cy,fit(value,14,w-204),14,6,false,white,.78)
+                label(x+w-35,cy,fit(value,14,room),14,6,false,white,.78)
             end
             icon("right",x+w-22,cy,11,white,.78)
         elseif type(r.value)=="boolean" then switch(x+w-38,cy,r.value)
@@ -1465,45 +1484,55 @@ local function drawStats()
     local keys=s.stats=="keys"
     if not keys then sampleStats() end
     local rows=keys and s.help or s.statRows
-    local w=min(W-20,keys and 560 or 502)
-    local rh=keys and 26 or min(16,(H-78)/#rows)
-    local visible=keys and min(#rows,max(1,floor((H-110)/rh))) or #rows
-    local h=visible*rh+49
+    local fk=max(1,fontScale())
+    local w=min(W-20,round((keys and 560 or 502)*fk))
+    s.statsWidth=w
+    local tabH=max(29,round(22*fk))
+    local header=20+tabH
+    local rh=keys and round(26*fk) or min(round(16*fk),(H-header-29)/#rows)
+    local visible=keys and min(#rows,max(1,floor((H-header-61)/rh))) or #rows
+    local h=visible*rh+header
     region("statsbox",10,10,w,h)
     box(10,10,w,h,6,"101010",.77)
+    local tabScale=min(fk,(w-52)/276)
+    local tab1,tab2=round(116*tabScale),round(160*tabScale)
     for i,v in ipairs({{"stats","Stats for nerds"},{"keys","Keyboard shortcuts  ?"}}) do
-        local x=i==1 and 18 or 140
-        local len=i==1 and 116 or 160
-        local over=region("tab"..i,x,15,len,29,function() s.stats=v[1] end,v[2],v[1])
-        if over or s.stats==v[1] then box(x,16,len,27,6,white,.16) end
-        label(x+len/2,29,v[2],12,5,true)
+        local x=i==1 and 18 or 18+tab1+6
+        local len=i==1 and tab1 or tab2
+        local over=region("tab"..i,x,15,len,tabH,function() s.stats=v[1] end,v[2],v[1])
+        if over or s.stats==v[1] then box(x,16,len,tabH-2,6,white,.16) end
+        label(x+len/2,15+tabH/2,v[2],12*tabScale/fk,5,true)
     end
     region("xstats",w-24,10,34,36,function() s.stats=false end,"Close","escape")
     icon("close",w-8,28,14)
     s.keyScroll=clamp(s.keyScroll or 0,0,#rows-visible)
     for i=1,visible do
         local row=rows[i+s.keyScroll]
-        local y=49+rh*(i-.5)
+        local y=header+rh*(i-.5)
         if keys then
             if i%2==0 then box(17,y-rh/2,w-15,rh,3,white,.06) end
-            label(27,y,fit(row.desc,13,w-158),13,4)
-            label(w-12,y,fit(row.key,12,127),12,6,true,"FFDEAC")
+            local key,keyW=fit(row.key,12,min(round(127*fk),w*.45),true)
+            label(27,y,fit(row.desc,13,w-keyW-51),13,4)
+            label(w-12,y,key,12,6,true,"FFDEAC")
         else
-            label(140,y,row[1],11.5,6,true)
+            local col=min(round(140*fk),round(w*.45))
+            local val=col+10
+            local size=min(11.5,rh*.85/fk)
+            label(col,y,fit(row[1],size,col-18,true),size,6,true)
             local series=s.history[i-6]
-            if series and w>390 then
+            if series and w>val+240 then
                 local peak=1
                 for _,v in ipairs(series) do peak=max(peak,v) end
-                box(150,y-5,160,10,1,black,.43)
+                box(val,y-5,160,10,1,black,.43)
                 for j,v in ipairs(series) do
                     local height=clamp(v/peak*10,.5,10)
-                    box(150+(j-1)*4,y+5-height,4,height,0,i==8 and "B3C965" or "D38E39")
+                    box(val+(j-1)*4,y+5-height,4,height,0,i==8 and "B3C965" or "D38E39")
                 end
-                label(w-10,y,row[2],11.5,6)
-            else label(150,y,fit(row[2],11.5,w-155),11.5,4) end
+                label(w-10,y,fit(row[2],size,w-val-178),size,6)
+            else label(val,y,fit(row[2],size,w-val-5),size,4) end
         end
     end
-    scrollBar(w+3,49,rh*visible,s.keyScroll,visible,#rows,"keyScroll")
+    scrollBar(w+3,header,rh*visible,s.keyScroll,visible,#rows,"keyScroll")
 end
 
 local function chapterLoop(index,t,stop)
@@ -1558,7 +1587,7 @@ local function windowsWheelReader()
     return function() return cached end
 end
 local readWheelLines=windowsWheelReader()
-local compactRow=48
+local compactRow=max(48,round(40*fontScale()))
 local function listWheelStep(pitch,visible)
     if opts.playlistScrollStep>0 then return clamp(opts.playlistScrollStep,.01,1) end
     local lines=readWheelLines and readWheelLines() or 3
@@ -1567,7 +1596,10 @@ local function listWheelStep(pitch,visible)
     return min(visible,lines*compactRow/pitch)
 end
 local function panelPitch()
-    return s.panel=="chapters" and 72 or compactRow
+    return s.panel=="chapters" and max(72,round(60*fontScale())) or compactRow
+end
+local function panelWidth()
+    return min(W-24,max(316,round(260*fontScale())))
 end
 -- Exact critically damped motion in rows. Retain velocity between wheel
 -- ticks, but stop immediately on reversal, a scrollbar grab or a resize.
@@ -1602,9 +1634,11 @@ local function drawGrid(dt)
     local cols=gridColumns()
     local compact=H<340
     local pad,gap=W>=880 and 24 or 14,16
+    local fk=max(1,fontScale())
     local w=min((W-2*pad-(cols-1)*gap)/cols,(H-(compact and 108 or 145))*16/9)
     local h=round(w*9/16)
-    local pitch=h+(compact and 66 or min(121,round(w*.3)))
+    local captionH=clamp(round(w*.3+(fk-1)*44),round(72*fk),round(121*fk))
+    local pitch=h+(compact and round(66*fk) or captionH)
     s.gridPitch=pitch
     local top=min(round(H*.317),H-h-(compact and 55 or 78))
     local start=(W-cols*w-(cols-1)*gap)/2
@@ -1626,9 +1660,9 @@ local function drawGrid(dt)
     -- A single feathered edge avoids seams between bands at fractional DPI.
     box(0,0,W,H,0,black,.09)
     local blur=round(H*.17)
-    local pad=blur*3
+    local bleed=blur*3
     events[#events+1]=fmt("{\\an7\\pos(%d,%d)\\bord0\\shad0\\blur%d%s\\p1}m 0 0 l %d 0 %d %d 0 %d",
-        -pad,round(H*.36),blur,color(black,.925),W+2*pad,W+2*pad,H+pad,H+pad)
+        -bleed,round(H*.36),blur,color(black,.925),W+2*bleed,W+2*bleed,H+bleed,H+bleed)
     local cy=y0-(compact and 26 or 40)
     local close=open and region("gridClose",W/2-22,cy-22,44,44,function() panel(nil) end,"Close","escape")
     dot(W/2,cy,compact and 16 or 20,black,close and .72 or .45)
@@ -1662,32 +1696,34 @@ local function drawGrid(dt)
         local duration=active and s.duration or item.duration
         if tile and tile.stamp then
             local k=w/tile.w
-            local cx,cy=x+w-(8+tile.badge/2)*k,y+h-20*k
-            box(cx-tile.badge*k/2,cy-12*k,tile.badge*k,24*k,4*k,black,.82)
+            local cx,cy=x+w-(8+tile.badge/2)*k,y+h-(8+tile.badgeH/2)*k
+            box(cx-tile.badge*k/2,cy-tile.badgeH*k/2,tile.badge*k,tile.badgeH*k,4*k,black,.82)
             label(cx,cy,tile.stamp,16*k,5,true)
         elseif not tile and duration and duration>0 then
             local stamp=timecode(duration)
-            local tw=select(2,fit(stamp,13))+12
-            box(x+w-tw-7,y+h-26,tw,20,4,black,.82)
-            label(x+w-tw/2-7,y+h-16,stamp,13,5,true)
+            local tw=select(2,fit(stamp,13,nil,true))+12
+            local sh=max(20,round(16*fk))
+            box(x+w-tw-7,y+h-sh-6,tw,sh,4,black,.82)
+            label(x+w-tw/2-7,y+h-sh/2-6,stamp,13,5,true)
         end
         local name=clean(item.title or select(2,utils.split_path(item.filename)))
         local size=compact and 13 or 16
-        local first=fit(name,size,w-6)
-        local ty=y+h+(compact and 12 or 19)
+        local first=fit(name,size,w-6,true)
+        local ty=y+h+(compact and round(12*fk) or round(19*fk))
         if not compact and first~=name then
             local split=first:sub(1,-4):match("^.*%s()") or #first-2
             label(x,ty,name:sub(1,split-1),size,4,true,white,1,true)
-            ty=ty+20
-            first=fit(name:sub(split),size,w-6)
+            ty=ty+round(20*fk)
+            first=fit(name:sub(split),size,w-6,true)
         end
         label(x,ty,first,size,4,true,white,1,true)
         local meta=fmt("%d of %d",j,count)
+        local my=ty+round(21*fk)
         if active then
-            box(x,ty+18,6,6,3,red)
-            label(x+12,ty+21,"Now playing  ·  "..meta,13,4,true)
+            box(x,my-3,6,6,3,red)
+            label(x+12,my,"Now playing  ·  "..meta,13,4,true)
         else
-            label(x,ty+21,meta,13,4,false,white,.72)
+            label(x,my,meta,13,4,false,white,.72)
         end
         if y<y0 then
             local clip=fmt("{\\clip(0,%d,%d,%d)}",y0,W,H)
@@ -1703,7 +1739,8 @@ local function drawGrid(dt)
 end
 
 local function drawPanel(dt)
-    local w=min(316,W-24)
+    local fk=max(1,fontScale())
+    local w=panelWidth()
     local x=W+12-(w+28)*s.dock
     local y=16
     local transcript=s.panel=="transcript"
@@ -1724,7 +1761,8 @@ local function drawPanel(dt)
             local over=region("pane"..i,left,y+66,width,32,function() panel(t[1]) end,t[2],t[1])
             local selected=s.panel==t[1]
             box(left,y+66,width,32,8,white,selected and .95 or over and .2 or .11)
-            label(left+width/2,y+82,t[2],13,5,true,selected and black or white)
+            local size=min(13,(width-10)/(5.6*fk))
+            label(left+width/2,y+82,t[2],size,5,true,selected and black or white)
         end
     end
     if transcript and now>=(s.linesAt or 0) then
@@ -1748,10 +1786,11 @@ local function drawPanel(dt)
         if stop>start then return region(id,left,start,width,stop-start,fn,tip) end
     end
     if count==0 then
-        label(x+w/2,y+header+32,transcript and "No text captions loaded" or "No chapters available",14,5,true)
+        local factor=min(fk,w/245,(height-4)/88)/fk
+        label(x+w/2,top+32*factor*fk,transcript and "No text captions loaded" or "No chapters available",14*factor,5,true)
         if transcript then
-            label(x+w/2,y+header+58,"Select a text track in Subtitles/CC",13,5,false,white,.78)
-            label(x+w/2,y+header+76,"or drop an SRT file onto mpv.",13,5,false,white,.78)
+            label(x+w/2,top+58*factor*fk,"Select a text track in Subtitles/CC",13*factor,5,false,white,.78)
+            label(x+w/2,top+76*factor*fk,"or drop an SRT file onto mpv.",13*factor,5,false,white,.78)
         end
     end
     -- Use integer item indices, but move the content by the animated
@@ -1786,9 +1825,12 @@ local function drawPanel(dt)
             frame=frame or tile
             cells[j-firstRow]=tile and tile.path or false
             if not tile then icon("play",x+66,cy,16,white,.5) end
-            label(x+130,cy-13,fit(text,13,w-145),13,4,true)
-            box(x+130,cy+3,62,22,3,"613B20",.98)
-            label(x+161,cy+14,timecode(time),12,5,true,"FFB34C")
+            label(x+130,cy-round(13*fk),fit(text,13,w-145,true),13,4,true)
+            local stamp=timecode(time)
+            local pw=max(62,round(select(2,fit(stamp,12,nil,true))+16))
+            local ph=max(22,round(18*fk))
+            box(x+130,cy+3,pw,ph,3,"613B20",.98)
+            label(x+130+pw/2,cy+3+ph/2,stamp,12,5,true,"FFB34C")
             if over or active or s.loop==j then
                 rowRegion("share"..j,x+w-94,cy,38,32,function() share(time) end,"Copy chapter time")
                 icon("share",x+w-75,cy+13,18)
@@ -1798,13 +1840,15 @@ local function drawPanel(dt)
                 icon("loop",x+w-36,cy+13,20,s.loop==j and red or white)
             end
         else
-            label(x+13,cy,timecode(time),12,4,true,"FFB34C")
-            local first=fit(text,13,w-94)
+            local stamp=timecode(time)
+            label(x+13,cy,stamp,12,4,true,"FFB34C")
+            local tx=79+max(0,round(select(2,fit("0:00:00",12,nil,true))-56))
+            local first=fit(text,13,w-tx-15,active)
             if transcript and first~=clean(text) then
                 local split=first:sub(1,-4):match("^.*%s()") or #first-2
-                label(x+79,cy-8,clean(text):sub(1,split-1),13,4,active)
-                label(x+79,cy+8,fit(clean(text):sub(split),13,w-94),13,4,active)
-            else label(x+79,cy,first,13,4,active) end
+                label(x+tx,cy-round(8*fk),clean(text):sub(1,split-1),13,4,active)
+                label(x+tx,cy+round(8*fk),fit(clean(text):sub(split),13,w-tx-15,active),13,4,active)
+            else label(x+tx,cy,first,13,4,active) end
         end
         if cy-rh/2<top or cy+rh/2>bottom then
             local clip=fmt("{\\clip(0,%d,%d,%d)}",top,W,bottom)
@@ -1812,7 +1856,7 @@ local function drawPanel(dt)
         end
     end
     if frame then
-        queueSheet(cells,firstRow,x+16,top+firstRow*rh-shift+8,top,bottom,
+        queueSheet(cells,firstRow,x+16,top+firstRow*rh-shift+(rh-56)/2,top,bottom,
             {cols=1,w=100,h=56,gap=0,pitch=rh,count=count,tileW=frame.w,tileH=frame.h})
     end
     scrollBar(x+w-6,top,height,s.scrollPos,visible,count,"offset")
@@ -1844,7 +1888,7 @@ local function drawControls()
     if W>465 or fs then button("stats","info",topRight,26,38,"Stats for nerds") end
     if not s.stats then
         local size=W<700 and 16 or 20
-        label(24,32,fit(get("media-title",""),size,topRight-63),size,4,true,white,1,true)
+        label(24,32,fit(get("media-title",""),size,topRight-63,true),size,4,true,white,1,true)
     end
 
     local playing=not native("pause")
@@ -1895,15 +1939,18 @@ local function drawControls()
         button(id,ico,cx,y,40,tip)
         if id=="settings" and num("height",0)>=720 then
             box(cx+6,y-12,14,9,2,red)
-            label(cx+13,y-7.5,num("height",0)>=2160 and "4K" or "HD",7,5,true)
+            label(cx+13,y-7.5,num("height",0)>=2160 and "4K" or "HD",7/fontScale(),5,true)
         end
         if id=="cc" and num("sid") and native("sub-visibility") then box(cx-10,y+12,20,2,1,red) end
     end
     x=x+28+ext
     local tc=s.duration>0 and ((s.remaining and "−"..timecode(s.duration-s.time) or timecode(s.time)).." / "..timecode(s.duration)) or timecode(s.time)
-    local _,tw=fit(tc,14)
+    local _,tw=fit(tc,14,nil,true)
     tw=tw+30
-    if x+tw>left-8 then tc=timecode(s.time) tw=78 end
+    if x+tw>left-8 then
+        tc=timecode(s.time)
+        tw=max(78,select(2,fit(tc,14,nil,true))+24)
+    end
     if x+tw<=left-8 then
         box(x,y-20,tw,40,20,black,pillOpacity)
         label(x+tw/2,y,tc,14,5,true)
@@ -1913,7 +1960,7 @@ local function drawControls()
     local mid=W/2
     local i,c=currentChapter()
     if #s.chapters>0 and left-x>87 then
-        local text,len=fit(c and title(c,i) or "Chapters",13,min(215,left-x-55))
+        local text,len=fit(c and title(c,i) or "Chapters",13,min(215,left-x-55),true)
         box(x,y-20,len+47,40,20,black,pillOpacity)
         label(x+16,y,text,13,4,true)
         icon("right",x+len+31,y,13)
@@ -1944,38 +1991,42 @@ local function drawTooltip()
     if not hot or not hot.tip or s.drag or now-s.hoverAt<.22 then return end
     local key=opts.showShortcutTooltip and s.hints[hot.action]
     if s.menu and not key then return end
-    local text,w=fit(hot.tip,13,W-106)
-    local _,kw=fit(key,12)
+    local fk=max(1,fontScale())
+    local _,kw=fit(key,12,nil,true)
     kw=key and kw+12 or 0
+    local text,w=fit(hot.tip,13,W-kw-36,true)
     if opts.thumbnails and not s.menu and (hot.id=="prev" or hot.id=="next") then
         local j=num("playlist-pos",0)+(hot.id=="next" and 2 or 0)
         local item=s.playlist[j]
         if item and item.filename then
-            local left=clamp(hot.x-42,12,W-318)
+            local pw=min(W-24,round(306*max(1,fk/1.1)))
+            local left=clamp(hot.x-42,12,W-pw-12)
             local top=H-151
-            box(left,top,306,72,10,black,.73)
+            box(left,top,pw,72,10,black,.73)
             local cover=coverKey(item)
             if not cover or not preview(40,nil,left+8,top+8,100,56,cover) then icon("play",left+58,top+36,18,white,.6) end
-            label(left+120,top+22,text,13,4,true)
-            if key then label(left+294,top+22,key,12,6,false,white,.8) end
+            label(left+120,top+22,fit(text,13,pw-132-kw,true),13,4,true)
+            if key then label(left+pw-12,top+22,key,12,6,false,white,.8) end
             local name=item.title or select(2,utils.split_path(item.filename))
-            label(left+120,top+47,fit(name,13,178),13,4)
+            label(left+120,top+47,fit(name,13,pw-128),13,4)
             return
         end
     end
+    local th=max(28,round(22*fk))
+    local kh=max(18,round(16*fk))
     local width=w+kw+20
     local x=clamp(hot.x+hot.w/2-width/2,6,W-width-6)
     local y=hot.y<45 and hot.y+hot.h+20 or hot.y-21
     if hot.y>=H-49 then
-        y=H-83
-        if H>=325 and x+width>W-356 and not s.menu then y=H-141 end
+        y=H-83-(th-28)/2
+        if H>=325 and x+width>W-356 and not s.menu then y=H-141-(th-28)/2 end
     end
-    if s.menu and key then y=clamp(y,20,H-20) end
-    box(x,y-14,width,28,7,black,.62)
+    if s.menu and key then y=clamp(y,th/2+6,H-th/2-6) end
+    box(x,y-th/2,width,th,7,black,.62)
     label(x+8,y,text,13,4,true)
     if key then
-        box(x+width-kw-6,y-9,kw,18,4,white,.34)
-        box(x+width-kw-5,y-8,kw-2,16,3,"191919",.93)
+        box(x+width-kw-6,y-kh/2,kw,kh,4,white,.34)
+        box(x+width-kw-5,y-kh/2+1,kw-2,kh-2,3,"191919",.93)
         label(x+width-kw/2-6,y,key,12,5,true)
     end
 end
@@ -1991,11 +2042,13 @@ local function drawPreview(t)
     local y=H-113
     local i,c=chapterAt(t)
     local text=timecode(t)..(opts.showChapterTooltip and c and "   "..title(c,i) or "")
-    local str,len=fit(text,13,W-52)
+    local fk=max(1,fontScale())
+    local str,len=fit(text,13,W-52,true)
     local cx=clamp(x,len/2+19,W-len/2-19)
-    box(cx-len/2-15,y-16,len+30,32,16,black,.67)
+    local ph=max(32,round(26*fk))
+    box(cx-len/2-15,y-ph/2,len+30,ph,ph/2,black,.67)
     label(cx,y,str,13,5,true)
-    local top=y-h-25
+    local top=y-h-25-(ph-32)/2
     if h>35 and s.source and opts.thumbnails and not thumbs.failed[frameKey(t)] then
         local ready=preview(40,t,x-w/2,top,w,h)
         if ready then
@@ -2004,8 +2057,11 @@ local function drawPreview(t)
             box(x-w/2,top,w,h,8,black,.68)
             icon("more",x,y-h/2-25,22)
         end
-    else top=y-16 end
-    label(x,top-14,fine and "Precise seeking   ·   10× finer" or "⌃  Pull up for precise seeking",12,5,true,white,1,true)
+    else top=y-ph/2 end
+    local hint=fine and "Precise seeking   ·   10× finer" or "⌃  Pull up for precise seeking"
+    local hintW=select(2,fit(hint,12,nil,true))
+    local hintX=clamp(x,hintW/2+6,W-hintW/2-6)
+    label(hintX,top-7-7*fk,hint,12,5,true,white,1,true)
 end
 local function drawTimeline(skipOnly)
     local y=H-59
@@ -2040,7 +2096,7 @@ local function drawTimeline(skipOnly)
         local save=opacity
         opacity=opacity*min(1,(.8-age)*5)
         local value=fmt("%+g",s.skip.amount)
-        local w=max(36,16+#value*9)
+        local w=max(36,16+select(2,fit(value,13,nil,true)))
         local cx=clamp(played,6+w/2,W-6-w/2)
         local r=16+3*math.sin(min(1,age*5)*math.pi)
         box(cx-w/2,y-r,w,2*r,r,red)
@@ -2060,11 +2116,14 @@ local function drawFlash()
         dot(W/2,H/2,r,black,.57)
         icon(f.icon,W/2,H/2,r)
     else
-        local str,w=fit(f.text,15,W-85)
+        local fk=max(1,fontScale())
+        local str,w=fit(f.text,15,W-85,true)
         w=w+(f.icon and 65 or 34)
-        box((W-w)/2,54,w,39,19,black,.73)
-        if f.icon then icon(f.icon,(W-w)/2+23,73,21) end
-        label(W/2+(f.icon and 13 or 0),73,str,15,5,true)
+        local bh=max(39,round(30*fk))
+        local cy=bh==39 and 73 or 54+bh/2
+        box((W-w)/2,54,w,bh,bh/2,black,.73)
+        if f.icon then icon(f.icon,(W-w)/2+23,cy,21) end
+        label(W/2+(f.icon and 13 or 0),cy,str,15,5,true)
     end
     opacity=1
 end
@@ -2176,8 +2235,8 @@ local function wheel(dir,amount)
     elseif s.menu then
         s.focus=nil
         s.page=max(0,s.page-dir)
-    elseif s.stats=="keys" and inside(10,10,min(W-20,560),H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
-    elseif s.panel and (s.panel=="playlist" or X>W-344) then
+    elseif s.stats=="keys" and inside(10,10,s.statsWidth or 560,H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
+    elseif s.panel and (s.panel=="playlist" or X>W-panelWidth()-28) then
         local pitch=s.panel=="playlist" and s.gridPitch or panelPitch()
         local step=listWheelStep(pitch,s.scrollPage or 1)
         if step<=0 then return end
@@ -2275,7 +2334,7 @@ local function render()
     s.dock=animate(s.dock,side,dt,.2)
     -- Reconfiguring the video scaler every animation frame can block the
     -- VO on high-quality profiles. Slide the panel over one stable resize.
-    if side then setMargin(min(.66,344/W))
+    if side then setMargin(min(.66,(panelWidth()+28)/W))
     elseif s.margin then setMargin(0) s.margin=nil end
     s.spin=animate(s.spin,s.menu=="settings",dt,.2)
     s.seek=animate(s.seek,(inside(6,H-72,W-12,24) and not s.menu) or drag=="seek",dt,.12)

@@ -151,6 +151,7 @@ For command-line overrides, use the hyphenated prefix, as in `--script-opts=mpv-
 
 ```ini
 scale=1
+fontScale=1
 hideDelay=2.6
 pauseHideDelay=3
 skipBy=5
@@ -175,6 +176,8 @@ font=Arial
 seekbarFgColor=3300FF
 ```
 
+`fontScale` scales UI text independently of `scale` (clamped from `0.5` to `2`). Keep `scale=1` and raise `fontScale` (for example `1.25` or `1.35`) when text looks small with a custom font.
+
 Network previews are opt-in. They open the direct HTTP(S) media URL again, without browser cookies or a site extractor. Watch pages, authenticated streams and live media may only show timestamps.
 
 ## Test the controller
@@ -185,6 +188,7 @@ From the repository root, run the following commands with mpv on PATH. Use a fre
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
 mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=mpv-youtube-layout.lua --script=tests/controls.lua sample.mp4
 mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --script-opts=mpv-youtube-layout-useSystemScroll=no --script=mpv-youtube-layout.lua --script=tests/playlist.lua --external-file=sample.mp4 sample.mp4
+mpv --no-config --no-audio --vo=null --pause --script=tests/fontscale.lua sample.mp4
 mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
 
