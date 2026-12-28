@@ -2,7 +2,7 @@
 
 A YouTube-style controller for mpv with a slide-up playlist, seek previews, a speed slider and a floating miniplayer. The icons, preview decoder and caption fixes are built into one Lua script.
 
-**[Download the install ZIP](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip)** · [Lua only](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) · [Release notes](https://github.com/Camren584/mpv-youtube-layout/releases/latest) · [Install](#install) · [Shortcuts](#playback) · [Options](#options)
+**[Download the install ZIP](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip)** · [Lua only](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) · [Release notes](https://github.com/Camren584/mpv-youtube-layout/releases/latest) · [Install](#install) · [Screenshots](#screenshots) · [Shortcuts](#playback) · [Options](#options)
 
 ## Demo
 
@@ -10,9 +10,52 @@ Watch the 44-second walkthrough of seek previews, playback controls, the playlis
 
 https://github.com/user-attachments/assets/640e2280-54aa-4aac-8da7-b08263473abe
 
-[Player](docs/player.jpg) · [Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Quality](docs/quality.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
+**AI disclosure** — I used OpenAI Codex to help write, debug and test code for this fork, draft the documentation and produce the demo. The video and screenshots show the controller running in mpv over landscapes generated with code.
 
-**AI disclosure** — I used OpenAI Codex to write, debug and test code for this fork, draft the documentation and produce the demo. The video shows the controller running in mpv over an animated landscape generated with code.
+## Screenshots
+
+![The player with the volume slider open, an M shortcut hint and chapter markers](docs/player.jpg)
+
+| Hover the timeline to preview a frame | Press V to browse the playlist |
+| --- | --- |
+| ![Preview showing the time and chapter at the pointer](docs/seeking.jpg) | ![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg) |
+| **Press H to jump to a chapter** | **Press Shift+V to find a subtitle line** |
+| ![Chapter previews with timestamps, copy and loop controls](docs/chapters.jpg) | ![Transcript with the current line highlighted](docs/transcript.jpg) |
+
+<details>
+<summary>Seeking, skipping and the next video</summary>
+
+| Pull up for precise seeking | Browse the timeline in steps |
+| --- | --- |
+| ![Dragging upward makes horizontal seeking ten times finer](docs/precise.jpg) | ![Timeline entries with timestamps and chapter names](docs/timeline.jpg) |
+| **Skip forward twice** | **Hover Next** |
+| ![A red plus ten badge after two five-second skips](docs/skip.jpg) | ![Next video preview with its keyboard shortcut](docs/next.jpg) |
+
+</details>
+
+<details>
+<summary>Settings, playback speed, quality, subtitles, volume boost and sleep timer</summary>
+
+| Settings | Playback speed |
+| --- | --- |
+| ![Settings with audio, subtitle and video choices](docs/settings.jpg) | ![Speed slider with buttons and presets](docs/speed.jpg) |
+| **Video quality** | **Subtitles/CC** |
+| ![Quality choices from a file with three video tracks](docs/quality.jpg) | ![English Subtitles selected over Signs/Songs](docs/subtitles.jpg) |
+| **Volume boost** | **Sleep timer** |
+| ![Volume slider above the 100 percent mark](docs/boost.jpg) | ![Sleep timer choices from ten minutes to one hour](docs/sleep.jpg) |
+
+</details>
+
+<details>
+<summary>Stats for nerds and keyboard shortcuts</summary>
+
+| Shift+I | ? |
+| --- | --- |
+| ![Stats showing the viewport, resolution, codecs and buffer health](docs/stats.jpg) | ![Keyboard shortcuts read from mpv's active bindings](docs/shortcuts.jpg) |
+
+</details>
+
+For larger text, see the [font size comparison](#text-size).
 
 ## Install
 
@@ -114,15 +157,13 @@ Windows builds with LuaJIT read the setting on each scroll. Other Windows builds
 
 In `script-opts/mpv-youtube-layout.conf`, leave `useSystemScroll=yes` and `playlistScrollStep=0` for automatic scrolling. Set `useSystemScroll=no` to fix the distance at three lines. A `playlistScrollStep` from `0.01` to `1` takes priority over both settings and moves a fraction of each list’s row height. Use `0.21` to restore the slower scrolling.
 
-![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg)
-
 The grid adapts from three columns to one as the window narrows. It uses your mpv playlist, including files added by playlist helpers. Hover **Previous** or **Next** to [preview the adjacent video](docs/next.jpg). Previous restarts the first item when there is no earlier video. Very narrow windows omit the paired buttons.
 
 Once playback starts, mpv prepares thumbnails for up to 24 nearby local entries in the background, starting with the current row. As you scroll, the player moves the visible thumbnails together and prepares the next rows. Switching videos reuses cached images. If you open the playlist immediately or jump a long way, a few images may still be loading. Set `preloadThumbnails=no` to load covers on demand.
 
 ### Settings and captions
 
-Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to open Settings. Use the wheel, arrows and Enter to navigate.
+Right-click for the [context menu](docs/context.jpg) with loop, copy, screenshot and diagnostics actions. Press **G** to open Settings. Use the wheel, arrows and Enter to navigate.
 
 - **Playback speed** — Drag from 0.25× to 3×. The minus and plus buttons, wheel and Up/Down keys adjust by 0.05×. Presets apply immediately. Choose **1.0** to reset, then use the back arrow or Enter to return to Settings.
 - **Volume boost** — Replaces Voice boost. Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Drag, scroll or use Up/Down outside the menu. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
@@ -138,14 +179,14 @@ Right-click for loop, copy, screenshot and diagnostics actions. Press **G** to o
 
 - For local seek previews, the controller starts a silent mpv decoder in the background and closes it after ten idle seconds. With `preloadThumbnails=no`, it waits until you approach the timeline. While you scrub, a cached image or nearby keyframe appears first. When you stop, mpv refines the preview at the selected half-second mark. Clicking or dragging still seeks to the time you chose.
 - Playlist thumbnails, direct network previews and the fallback decoder use single-frame encoding. The playlist decodes one local cover at a time. It keeps up to 32 temporary covers separately from up to 32 seek frames. Closing mpv clears both caches.
-- The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40–59. Set `thumbnails=no` to keep the timeline timestamps and disable preview processes.
+- The script uses the adjacent mpv executable on Windows and `mpv` on PATH elsewhere. It reserves bitmap overlay IDs 40 and 41. Set `thumbnails=no` to keep the timeline timestamps and disable preview processes.
 - Chapters use the file's chapter list.
 - The floating action row provides loop, screenshot, transcript, copy, chapters, miniplayer and more options. There is no account integration, voting, comments, shopping or cloud transcription. Clipboard, dragging and window placement depend on platform support.
 - Stats display mpv's own frame, codec, cache and audio information. Shortcuts are read from active input bindings. See the [mpv manual](https://mpv.io/manual/master/) for property and command details.
 
 ## Options
 
-Place overrides in `script-opts/mpv-youtube-layout.conf` under the mpv configuration directory. The ZIP includes a commented template. Remove the leading `#` from a setting to override its default, then restart mpv. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active.
+Place overrides in `script-opts/mpv-youtube-layout.conf` under the mpv configuration directory. The ZIP includes a [commented template](script-opts/mpv-youtube-layout.conf). Remove the leading `#` from a setting to override its default, then restart mpv. Set `shortcuts=no` to keep the player's existing keyboard bindings. The mouse controls remain active.
 
 For command-line overrides, use the hyphenated prefix, as in `--script-opts=mpv-youtube-layout-volumeStep=7`. For custom `script-binding` or `script-message-to` commands in `input.conf`, mpv uses the client name `mpv_youtube_layout` with underscores.
 
@@ -176,9 +217,15 @@ font=Arial
 seekbarFgColor=3300FF
 ```
 
-`fontScale` scales UI text independently of `scale` (clamped from `0.5` to `2`). Keep `scale=1` and raise `fontScale` (for example `1.25` or `1.35`) when text looks small with a custom font.
-
 Network previews are opt-in. They open the direct HTTP(S) media URL again, without browser cookies or a site extractor. Watch pages, authenticated streams and live media may only show timestamps.
+
+### Text size
+
+Keep `scale=1` and try `fontScale=1.35` for larger controller text with the same button and icon sizes. Menus and rows make room for the text. Video subtitles keep their own mpv styling. The default is `1`, with a supported range of `0.5` to `2`.
+
+| `fontScale=1` | `fontScale=1.35` |
+| --- | --- |
+| ![Default title, time display and Copy link or path tooltip](docs/share.jpg) | ![Larger title, time display and tooltip with the same icons](docs/font-scale.jpg) |
 
 ## Test the controller
 
@@ -192,7 +239,7 @@ mpv --no-config --no-audio --vo=null --pause --script=tests/fontscale.lua sample
 mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
 
-The playlist and panel tests set a fixed three-line scroll distance so their click targets work with any Windows setting. The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, wheel distance, clicks on clipped rows, cover visibility during scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks.
+The playlist and panel tests set a fixed three-line scroll distance so their click targets work with any Windows setting. The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, wheel distance, clicks on clipped rows, cover visibility during scrolling and the Quality menu. It needs an mpv build with encoding support. The font size test checks rendered labels, tooltip widths, container sizes and scrolling at larger text sizes. The last command checks subtitle selection with temporary in-memory tracks.
 
 The panel test uses a longer sample so the Timeline tab has enough rows to scroll. It creates chapters just after frame boundaries and an in-memory transcript, then checks repeated paused chapter jumps, wheel movement, clicks and scrollbar dragging.
 
@@ -210,3 +257,5 @@ mpv --no-config --vo=null --no-audio --pause --start=120 --script=mpv-youtube-la
 ## Credits
 
 This project is a fork of [Zren/mpv-osc-tethys](https://github.com/Zren/mpv-osc-tethys).
+
+Thanks to [@tachycodia](https://github.com/tachycodia) for [independent text sizing, improved width estimates and tests](https://github.com/Camren584/mpv-youtube-layout/pull/2).
