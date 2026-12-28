@@ -98,7 +98,7 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 
 Drag the red timeline handle to preview a position and release to seek. Pull upward during the drag for ten times finer horizontal control. Repeated skips in the same direction accumulate in a red badge. Click the time display to toggle remaining time. Drag on empty video to move a window.
 
-Press the square bracket keys beside P without Shift to move between chapters. This replaces mpv’s bracket speed bindings. Use `<` and `>` or the speed slider for playback speed. In a shortcut such as Ctrl+Right, hold Ctrl and press the right arrow.
+Press the square bracket keys beside P without Shift to move between chapters. Each press steps one chapter, even when paused. You can also hold Ctrl and tap the left or right arrow. Use `<` and `>` or the speed slider for playback speed.
 
 **A/V delay** is the manual audio offset. A positive value plays the sound later. For example, 1800 ms means the sound is delayed by 1.8 seconds. Press Ctrl+0 to clear it, or hold Ctrl and tap minus to reduce it in 100 ms steps. On a US keyboard, Ctrl+Shift+= increases it. These adjustments leave caption timing alone.
 
@@ -108,7 +108,11 @@ When paused, the controls fade after three seconds of inactivity, even if the po
 
 Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Use the wheel for small movements or drag the scrollbar to jump through the list. Click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
 
-Each wheel notch moves about a fifth of a row. To adjust this, set `playlistScrollStep` in `script-opts/mpv-youtube-layout.conf` to a value from `0.01` to `1`. Try `0.15` for finer movement or `0.42` for the previous speed. This only affects More videos.
+More videos, Timeline, Chapters and Transcript follow your Windows mouse wheel setting by default. Each line moves all four lists by the height of one transcript row. At three lines per notch, that’s two chapter rows or part of a playlist card. **One screen at a time** moves one visible page of the open list. A setting of zero disables wheel scrolling in these lists.
+
+Windows builds with LuaJIT read the setting on each scroll. Other Windows builds check at startup and when mpv regains focus. Other platforms and unavailable settings default to three lines per notch.
+
+In `script-opts/mpv-youtube-layout.conf`, leave `useSystemScroll=yes` and `playlistScrollStep=0` for automatic scrolling. Set `useSystemScroll=no` to fix the distance at three lines. A `playlistScrollStep` from `0.01` to `1` takes priority over both settings and moves a fraction of each list’s row height. Use `0.21` to restore the slower scrolling.
 
 ![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg)
 
@@ -152,7 +156,8 @@ pauseHideDelay=3
 skipBy=5
 skipByMore=10
 volumeStep=5
-playlistScrollStep=0.21
+useSystemScroll=yes
+playlistScrollStep=0
 shortcuts=yes
 showShortcutTooltip=yes
 showChapterTooltip=yes
@@ -179,11 +184,18 @@ From the repository root, run the following commands with mpv on PATH. Use a fre
 ```sh
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=sample.mp4 "av://lavfi:testsrc2=size=960x540:duration=45:rate=10"
 mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --volume=60 --script=mpv-youtube-layout.lua --script=tests/controls.lua sample.mp4
-mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --script=mpv-youtube-layout.lua --script=tests/playlist.lua --external-file=sample.mp4 sample.mp4
+mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --script-opts=mpv-youtube-layout-useSystemScroll=no --script=mpv-youtube-layout.lua --script=tests/playlist.lua --external-file=sample.mp4 sample.mp4
 mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-layout.lua --script=tests/captions.lua sample.mp4
 ```
 
-The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, wheel distance, clicks on clipped rows, cover visibility during scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks.
+The playlist and panel tests set a fixed three-line scroll distance so their click targets work with any Windows setting. The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, wheel distance, clicks on clipped rows, cover visibility during scrolling and the Quality menu. It needs an mpv build with encoding support. The last command checks subtitle selection with temporary in-memory tracks.
+
+The panel test uses a longer sample so the Timeline tab has enough rows to scroll. It creates chapters just after frame boundaries and an in-memory transcript, then checks repeated paused chapter jumps, wheel movement, clicks and scrollbar dragging.
+
+```sh
+mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=long.mp4 "av://lavfi:testsrc2=size=480x270:duration=900:rate=2"
+mpv --no-config --osc=no --no-border --geometry=1280x720+0+0 --input-cursor-passthrough=yes --no-audio --pause --script-opts=mpv-youtube-layout-useSystemScroll=no --script=mpv-youtube-layout.lua --script=tests/panels.lua long.mp4
+```
 
 To test resume behavior, use a local video with embedded EIA-608 captions. Replace `video.mp4` and `120` with the file and a timestamp in seconds in the middle of a dialogue line. The test compares the caption on opening and after an exact seek with the line shown during uninterrupted playback. If the captions are the first subtitle track, it also checks enabling them with **C** while paused.
 

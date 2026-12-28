@@ -77,24 +77,23 @@ mp.register_event("file-loaded",function()
         key("ESC") key("v")
     end)
     after(.55,function() key("WHEEL_DOWN") end)
-    -- At 0.21 rows per notch, the first row starts at y=156 and the
-    -- second at y=501. The old 0.42 step put the second row at y=428.
-    after(.5,function() move(590,455) end)
+    -- One standard step moves the second row from y=573 to y=429.
+    after(.5,function() move(590,435) end)
     after(.15,click)
     after(.8,function()
-        check("one notch stays on the first row",mp.get_property_number("playlist-pos")==1)
+        check("one notch brings the second row into reach",mp.get_property_number("playlist-pos")==4)
         key("v")
     end)
-    after(.55,function() for i=1,3 do key("WHEEL_DOWN") end end)
+    -- Reopening at the second row and scrolling up reveals part of row one.
+    after(.55,function() key("WHEEL_UP") end)
     after(.6,function() move(220,145) end)
     after(.15,click)
     after(.8,function()
         check("partial row click",mp.get_property_number("playlist-pos")==0)
         key("v")
     end)
-    -- Feed small bursts between frames. Fifteen simultaneous keypresses
-    -- can overflow mpv's default seven-event input queue.
-    local function scrollBurst() for i=1,5 do key("WHEEL_DOWN") end end
+    -- Keep each burst within mpv's default seven-event input queue.
+    local function scrollBurst() for i=1,3 do key("WHEEL_DOWN") end end
     after(.55,scrollBurst)
     local visible=true
     for i=1,6 do

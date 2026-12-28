@@ -7,7 +7,7 @@ local opts = {
     scale = 1, hideDelay = 2.6, pauseHideDelay = 3, skipBy = 5, skipByMore = 10, volumeStep = 5,
     showShortcutTooltip = true, showChapterTooltip = true, thumbnails = true, preloadThumbnails = true,
     thumbnailSize = 360, networkPreviews = false, showPictureInPictureButton = true,
-    playlistScrollStep = .21,
+    useSystemScroll = true, playlistScrollStep = 0, -- positive row fractions override system scrolling
     pipGeometry = "30%+-18+-18", pipAllWorkspaces = true, shortcuts = true,
     font = "Arial", seekbarFgColor = "3300FF",
     preferEnglishDialogue = true, repairClosedCaptions = true,
@@ -105,6 +105,13 @@ local function chapterAt(t)
         if s.chapters[i].time<=t then a=i else b=i-1 end
     end
     return a,s.chapters[a]
+end
+-- The frame on screen can be just before a chapter's timestamp. mpv
+-- remembers the selected chapter even while paused or still seeking.
+local function currentChapter()
+    local index=num("chapter")
+    if not index then return chapterAt(num("time-pos",s.time or 0)) end
+    return index+1,s.chapters[index+1]
 end
 local function title(c,i) return c.title and c.title~="" and c.title or "Chapter "..i end
 local function inside(x,y,w,h) return X>=x and X<x+w and Y>=y and Y<y+h end
@@ -296,6 +303,16 @@ local function preview(id,time,x,y,w,h,source)
     thumbs.wanted[id]={key=display,target=key,x=round(x*scale),y=round(y*scale),w=round(w*scale),h=round(h*scale)}
     if t then t.used=now return true end
 end
+local function chapterPreview(time)
+    if not opts.thumbnails or not tmp or not s.source then return end
+    local key=frameKey(time)
+    local tile=thumbs.cache[key]
+    if tile then tile.used=now end
+    if (not tile or tile.quick) and not thumbs.failed[key] and not thumbs.chapterRequest then
+        thumbs.chapterRequest=key
+    end
+    return tile
+end
 local function coverKey(item)
     local path=item and item.filename
     if not opts.thumbnails or not tmp or not path or item.cover==false then return end
@@ -479,18 +496,20 @@ local function preloadCovers()
         end
     end
 end
--- One bitmap keeps all columns moving together. Retain nearby rows in a
--- bounded file while the grid is open. Only changed rows need interleaving.
+-- Keep the playlist grid or the strip of chapter previews in one bitmap.
+-- Only changed rows need writing, and a single column can be copied as-is.
 local function writeRow(sheet,slot,cells,first)
+    local stride=sheet.tileW*4
+    local size=stride*sheet.tileH
     local tiles={}
     for col=1,sheet.cols do
         local path=cells[first+col]
         if path then
             local file=io.open(path,"rb")
             if not file then return false end
-            local pixels=file:read(coverW*coverH*4)
+            local pixels=file:read(size)
             file:close()
-            if not pixels or #pixels~=coverW*coverH*4 then return false end
+            if not pixels or #pixels~=size then return false end
             tiles[col]=pixels
         end
     end
@@ -498,16 +517,20 @@ local function writeRow(sheet,slot,cells,first)
     if not out then return false end
     out:setvbuf("full",262144)
     local ok=out:seek("set",slot*sheet.pitch*sheet.w*4)
-    local blank=string.rep("\0",coverW*4)
-    local space=string.rep("\0",sheet.gap*4)
-    local line={}
-    for y=0,coverH-1 do
-        local offset=y*coverW*4
-        for col=1,sheet.cols do
-            local tile=tiles[col]
-            line[col]=tile and tile:sub(offset+1,offset+coverW*4) or blank
+    if sheet.cols==1 then
+        ok=ok and out:write(tiles[1] or string.rep("\0",size))
+    else
+        local blank=string.rep("\0",stride)
+        local space=string.rep("\0",sheet.gap*4)
+        local line={}
+        for y=0,sheet.tileH-1 do
+            local offset=y*stride
+            for col=1,sheet.cols do
+                local tile=tiles[col]
+                line[col]=tile and tile:sub(offset+1,offset+stride) or blank
+            end
+            if not ok or not out:write(table.concat(line,space)) then ok=false break end
         end
-        if not ok or not out:write(table.concat(line,space)) then ok=false break end
     end
     if not out:close() or not ok then return false end
     for col=1,sheet.cols do
@@ -540,25 +563,28 @@ local function warmRow(sheet,slot,rows)
         end
     end
 end
-local function queueSheet(cells,cols,row,x,y,w,h,gap,pitch,clipY)
-    local dx,dy=round(gap*coverW/w),round(pitch*coverH/h)
+local function queueSheet(cells,row,x,y,clipY,bottom,layout)
+    local cols,w,h,gap,pitch=layout.cols,layout.w,layout.h,layout.gap,layout.pitch
+    local tileW,tileH=layout.tileW,layout.tileH
+    local dx,dy=round(gap*tileW/w),round(pitch*tileH/h)
     local rows=math.ceil(#cells/cols)
     -- Crop at both edges before sending the bitmap to mpv. A clipped row
     -- must move by the same number of screen pixels as its title and hitbox.
     local top=round(y*scale)
     local height=round(((rows-1)*pitch+h)*scale)
     local from=max(0,round(clipY*scale)-top)
-    local to=min(height,round(H*scale)-top)
+    local to=min(height,round(bottom*scale)-top)
     if to<=from then return end
     local last=thumbs.active[41]
     local sheet=last and last.sheet
     -- Leave room for reverse scrolling and cap the file at 32 tiles plus
     -- gutters, regardless of the length of the playlist.
-    if not sheet or sheet.cols~=cols or sheet.gap~=dx or sheet.pitch~=dy
+    if not sheet or sheet.tileW~=tileW or sheet.tileH~=tileH
+        or sheet.cols~=cols or sheet.gap~=dx or sheet.pitch~=dy
         or row<sheet.base or (row+rows-sheet.base)*cols>32 then
-        local base=max(0,min(row-3,math.ceil(#s.playlist/cols)-floor(32/cols)))
+        local base=max(0,min(row-3,math.ceil(layout.count/cols)-floor(32/cols)))
         sheet={path=tempBase(ticket())..".grid",base=base,cells={},version=0,
-            cols=cols,w=cols*coverW+(cols-1)*dx,gap=dx,pitch=dy}
+            tileW=tileW,tileH=tileH,cols=cols,w=cols*tileW+(cols-1)*dx,gap=dx,pitch=dy}
     end
     local slot=row-sheet.base
     for r=0,rows-1 do
@@ -573,18 +599,18 @@ local function queueSheet(cells,cols,row,x,y,w,h,gap,pitch,clipY)
             end
         end
     end
-    if opts.preloadThumbnails and s.grid==1 and s.gridScroll==s.offset and not s.drag
+    if opts.preloadThumbnails and s.grid==1 and s.scrollPos==s.offset and not s.drag
         and last and last.sheet==sheet and last.version==sheet.version then
         warmRow(sheet,slot,rows)
     end
-    local pixels=(rows-1)*dy+coverH
+    local pixels=(rows-1)*dy+tileH
     local cut=min(pixels-1,round(from*pixels/height))
     thumbs.wanted[41]={sheet=sheet,version=sheet.version,x=round(x*scale),y=top+from,
         offset=(slot*dy+cut)*sheet.w*4,lines=max(1,round(to*pixels/height)-cut),
         w=round((cols*w+(cols-1)*gap)*scale),h=to-from}
 end
 local function syncThumbs()
-    for id=40,59 do
+    for id=40,41 do
         local req=thumbs.wanted[id]
         local t=req and (req.sheet or thumbs.cache[req.key])
         local last=thumbs.active[id]
@@ -603,16 +629,17 @@ local function syncThumbs()
                 end
             end
         elseif last then clearOverlay(id) end
-        if req and not req.sheet then
-            local cached=thumbs.cache[req.target]
+        local target=id==41 and thumbs.chapterRequest or (req and req.target)
+        if target then
+            local cached=thumbs.cache[target]
             local refine=cached and cached.quick and now-thumbs.hoverSince>=.14
-            if (not cached or refine) and not thumbs.failed[req.target] then
-                if type(req.target)=="number" then startWorker() end
-                if type(req.target)=="number" and thumbs.worker then
-                    requestFrame(req.target,id==40 and not cached)
+            if (not cached or refine) and not thumbs.failed[target] then
+                if type(target)=="number" then startWorker() end
+                if type(target)=="number" and thumbs.worker then
+                    requestFrame(target,id==40 and not cached)
                 elseif not thumbs.job then
-                    decode(req.target)
-                elseif id==40 and thumbs.job.background and thumbs.job.key~=req.target and not thumbs.job.cancelled then
+                    decode(target)
+                elseif id==40 and thumbs.job.background and thumbs.job.key~=target and not thumbs.job.cancelled then
                     -- Hover previews take priority over speculative work.
                     thumbs.job.cancelled=true
                     mp.abort_async_command(thumbs.job.id)
@@ -662,9 +689,12 @@ local function cancelSkip()
     if s.pendingSkip then s.pendingSkip:kill() s.pendingSkip=nil end
     s.skip=nil
 end
-local function exactSeek(t,mode)
+local function protectEarlySeek()
     -- A user can skip immediately, before the first in-band caption arrives.
     if s.loaded and s.time<captionLead and not s.ccOptions then prepareCaptionSeek() end
+end
+local function exactSeek(t,mode)
+    protectEarlySeek()
     cmd("seek",t,mode)
 end
 local function seek(t)
@@ -921,11 +951,17 @@ local function autoplay()
     mp.set_property("keep-open",on and "yes" or "always")
     flash(on and "Autoplay on" or "Autoplay off")
 end
+local function seekChapter(index)
+    cancelSkip()
+    protectEarlySeek()
+    return set("chapter",index-1)
+end
 local function jumpChapter(dir)
     if #s.chapters==0 then return flash("No chapters available") end
-    local i=chapterAt(num("time-pos",s.time))
-    local c=s.chapters[i+dir]
-    if c then seek(c.time) flash(title(c,i+dir))
+    local index=currentChapter()+dir
+    local c=s.chapters[index]
+    if c then
+        if seekChapter(index) then flash(title(c,index)) end
     elseif dir<0 then seek(0)
     else flash("Last chapter") end
 end
@@ -946,13 +982,17 @@ local function panel(which)
     menu(nil)
     s.panel=which
     if which then s.offset=0 end
-    if which=="chapters" then s.offset=max(0,chapterAt(s.time)-2)
+    if which=="chapters" then s.offset=max(0,currentChapter()-2)
     elseif which=="playlist" then
         s.stats=false
         s.gridFocus=num("playlist-pos",0)+1
         s.gridCols=nil
         s.gridKeyboard=false
     elseif which=="transcript" then s.linesAt=0 end
+    if which then
+        s.scrollPos,s.scrollVelocity=s.offset,0
+        s.scrollLimit,s.scrollPage=nil,nil
+    end
 end
 local function showStats(mode)
     closeGrid()
@@ -1475,29 +1515,85 @@ local function chapterLoop(index,t,stop)
         set("ab-loop-a",t)
         set("ab-loop-b",stop)
         s.loop=index
-        seek(t)
+        seekChapter(index)
     end
+end
+-- Read the current preference on each wheel event without polling or spawning
+-- a process. Keep the library and result buffer alive for the lifetime of mpv.
+local function windowsWheelReader()
+    if not windows or not opts.useSystemScroll or opts.playlistScrollStep>0 then return end
+    local ok,reader=pcall(function()
+        local ffi=require "ffi"
+        ffi.cdef[[int __stdcall SystemParametersInfoW(unsigned int, unsigned int, void *, unsigned int);]]
+        local user32=ffi.load("user32")
+        local lines=ffi.new("unsigned int[1]")
+        local function read()
+            if user32.SystemParametersInfoW(0x0068,0,lines,0)~=0 then -- SPI_GETWHEELSCROLLLINES
+                return tonumber(lines[0])
+            end
+        end
+        if read() then return read end
+    end)
+    if ok and reader then return reader end
+
+    -- Plain Lua builds lack FFI. Refresh asynchronously on startup and refocus.
+    local cached,pending
+    local reg=utils.join_path(os.getenv("SystemRoot") or "C:\\Windows","System32\\reg.exe")
+    local function refresh()
+        if pending then return end
+        pending=true
+        mp.command_native_async({name="subprocess",playback_only=false,capture_stdout=true,
+            capture_stderr=true,args={reg,"query",[[HKCU\Control Panel\Desktop]],"/v","WheelScrollLines"}},
+            function(success,res)
+                pending=false
+                if not success or not res or res.status~=0 then return end
+                local lines=tonumber((res.stdout or ""):match("WheelScrollLines%s+REG_SZ%s+(%S+)"))
+                if lines and lines>=-1 and lines<=0xffffffff and lines==floor(lines) then
+                    cached=lines==-1 and 0xffffffff or lines
+                end
+            end)
+    end
+    refresh()
+    mp.observe_property("focused","bool",function(_,focused) if focused then refresh() end end)
+    return function() return cached end
+end
+local readWheelLines=windowsWheelReader()
+local compactRow=48
+local function listWheelStep(pitch,visible)
+    if opts.playlistScrollStep>0 then return clamp(opts.playlistScrollStep,.01,1) end
+    local lines=readWheelLines and readWheelLines() or 3
+    -- One system line has the same height in every list. Limit a notch to
+    -- one viewport, including Windows' WHEEL_PAGESCROLL (UINT_MAX).
+    return min(visible,lines*compactRow/pitch)
+end
+local function panelPitch()
+    return s.panel=="chapters" and 72 or compactRow
 end
 -- Exact critically damped motion in rows. Retain velocity between wheel
 -- ticks, but stop immediately on reversal, a scrollbar grab or a resize.
-local function scrollGrid(dt,pitch)
-    local distance=s.offset-s.gridScroll
+local function scrollList(dt,pitch,total,visible)
+    local limit=max(0,total-visible)
+    s.scrollLimit,s.scrollPage=limit,visible
+    s.offset=clamp(s.offset,0,limit)
+    if s.scrollPos>limit then s.scrollPos,s.scrollVelocity=limit,0 end
+    local distance=s.offset-s.scrollPos
     if (s.drag and s.drag.scroll) or abs(distance)*pitch*scale<.5 then
-        s.gridScroll,s.gridVelocity=s.offset,0
+        s.scrollPos,s.scrollVelocity=s.offset,0
         return
     end
-    local speed=s.gridVelocity or 0
+    local speed=s.scrollVelocity or 0
     if speed*distance<0 then speed=0 end
     local rate=22
     dt=min(dt,1/30)
     local decay=math.exp(-rate*dt)
-    -- Limit acceleration on large bursts without losing the destination.
-    local travel=clamp(distance,-.55,.55)
+    -- Cap bursts in screen units too, so shorter rows don't lag behind.
+    local cap=4*compactRow/pitch
+    local travel=clamp(distance,-cap,cap)
     local step=(rate*travel-speed)*dt
     local remaining=(travel+step)*decay
-    s.gridScroll=s.gridScroll+travel-remaining
-    s.gridVelocity=(speed+rate*step)*decay
-    if remaining*travel<=0 then s.gridScroll,s.gridVelocity=s.offset,0 end
+    s.scrollPos=s.scrollPos+travel-remaining
+    s.scrollVelocity=(speed+rate*step)*decay
+    if remaining*travel<=0 then s.scrollPos,s.scrollVelocity=s.offset,0 end
 end
 -- Use the whole video as the backdrop. Rows scroll independently of the
 -- opening animation, so the selected card stays in view after a resize.
@@ -1509,6 +1605,7 @@ local function drawGrid(dt)
     local w=min((W-2*pad-(cols-1)*gap)/cols,(H-(compact and 108 or 145))*16/9)
     local h=round(w*9/16)
     local pitch=h+(compact and 66 or min(121,round(w*.3)))
+    s.gridPitch=pitch
     local top=min(round(H*.317),H-h-(compact and 55 or 78))
     local start=(W-cols*w-(cols-1)*gap)/2
     local rows=math.ceil(count/cols)
@@ -1517,15 +1614,12 @@ local function drawGrid(dt)
     if s.gridCols~=cols or s.gridRows~=visible then
         s.gridCols,s.gridRows=cols,visible
         s.offset=clamp(floor((s.gridFocus-1)/cols),0,max(0,rows-visible))
-        s.gridScroll,s.gridVelocity=s.offset,0
+        s.scrollPos,s.scrollVelocity=s.offset,0
     end
-    local limit=max(0,rows-visible)
-    s.offset=clamp(s.offset,0,limit)
-    if s.gridScroll>limit then s.gridScroll,s.gridVelocity=limit,0 end
-    scrollGrid(dt,pitch)
+    scrollList(dt,pitch,rows,visible)
     local progress=1-(1-s.grid)^3
     local slide=round((H+65)*(1-progress))
-    local origin=top-round(s.gridScroll*pitch*scale)/scale
+    local origin=top-round(s.scrollPos*pitch*scale)/scale
     local y0=max(min(top,compact and 52 or 72),origin)+slide
     local open=s.panel=="playlist"
     opacity=progress
@@ -1601,20 +1695,21 @@ local function drawGrid(dt)
         end
     end
     if hasCovers then
-        queueSheet(cells,cols,first/cols,start,origin+slide+first/cols*pitch,w,h,gap,pitch,y0)
+        queueSheet(cells,first/cols,start,origin+slide+first/cols*pitch,y0,H,
+            {cols=cols,w=w,h=h,gap=gap,pitch=pitch,count=count,tileW=coverW,tileH=coverH})
     end
-    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.gridScroll,visible,rows,"offset") end
+    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.scrollPos,visible,rows,"offset") end
     opacity=1
 end
 
-local function drawPanel()
+local function drawPanel(dt)
     local w=min(316,W-24)
     local x=W+12-(w+28)*s.dock
     local y=16
     local transcript=s.panel=="transcript"
     local chapters=s.panel=="chapters"
     local header=107
-    local rh=chapters and 72 or 48
+    local rh=panelPitch()
     local h=H-32
     region("dock",x,y,w,h)
     box(x,y,w,h,14,"222222",.99)
@@ -1639,9 +1734,19 @@ local function drawPanel()
     local list=transcript and s.lines or s.chapters
     local count=#list
     if s.panel=="timeline" then count=min(100,max(1,math.ceil(s.duration/30))) end
-    local visible=min(19,max(1,floor((h-header-4)/rh)))
-    s.offset=clamp(s.offset,0,count-visible)
-    local current=chapterAt(s.time)
+    local top=y+header
+    local height=min(h-header-4,19*rh)
+    local bottom=top+height
+    local visible=height/rh
+    scrollList(dt,rh,count,visible)
+    local shift=round(s.scrollPos*rh*scale)/scale
+    local current=currentChapter()
+    local delay=transcript and num("sub-delay",0) or 0
+    local function rowRegion(id,left,ty,width,th,fn,tip)
+        local start=max(top,ty)
+        local stop=min(bottom,ty+th)
+        if stop>start then return region(id,left,start,width,stop-start,fn,tip) end
+    end
     if count==0 then
         label(x+w/2,y+header+32,transcript and "No text captions loaded" or "No chapters available",14,5,true)
         if transcript then
@@ -1649,15 +1754,19 @@ local function drawPanel()
             label(x+w/2,y+header+76,"or drop an SRT file onto mpv.",13,5,false,white,.78)
         end
     end
-    for i=1,min(visible,count) do
-        local j=i+s.offset
+    -- Use integer item indices, but move the content by the animated
+    -- distance. Draw the partial rows at both edges under the fixed tabs.
+    local firstRow=floor(shift/rh)
+    local cells,frame={},nil
+    for j=firstRow+1,min(count,math.ceil((shift+height)/rh)) do
+        local begin=#events+1
         local item=list[j]
-        local cy=y+header+rh*(i-.5)
+        local cy=top+rh*(j-.5)-shift
         local text,time,active
         if transcript then
-            time=(item.start or 0)+num("sub-delay",0)
+            time=(item.start or 0)+delay
             text=item.text
-            active=time<=s.time and s.time<(item["end"] or time+3)+num("sub-delay",0)
+            active=time<=s.time and s.time<(item["end"] and item["end"]+delay or time+3)
         elseif chapters then
             time,text,active=item.time,title(item,j),current==j
         else
@@ -1667,20 +1776,23 @@ local function drawPanel()
             text=c and title(c,k) or "Timeline"
             active=time<=s.time and s.time<time+step
         end
-        local over=region("entry"..j,x,cy-rh/2,w-10,rh,function()
-            seek(time)
+        local over=rowRegion("entry"..j,x,cy-rh/2,w-10,rh,function()
+            if chapters then seekChapter(j) else seek(time) end
         end)
         if active or over then box(x,cy-rh/2,w-11,rh,0,white,over and .15 or .1) end
         if chapters then
             box(x+16,cy-28,100,56,6,"141414")
-            if s.dock<1 or not preview(40+i,time,x+16,cy-28,100,56) then icon("play",x+66,cy,16,white,.5) end
+            local tile=s.dock==1 and chapterPreview(time)
+            frame=frame or tile
+            cells[j-firstRow]=tile and tile.path or false
+            if not tile then icon("play",x+66,cy,16,white,.5) end
             label(x+130,cy-13,fit(text,13,w-145),13,4,true)
             box(x+130,cy+3,62,22,3,"613B20",.98)
             label(x+161,cy+14,timecode(time),12,5,true,"FFB34C")
             if over or active or s.loop==j then
-                region("share"..j,x+w-94,cy,38,32,function() share(time) end,"Copy chapter time")
+                rowRegion("share"..j,x+w-94,cy,38,32,function() share(time) end,"Copy chapter time")
                 icon("share",x+w-75,cy+13,18)
-                region("loop"..j,x+w-55,cy,38,32,function()
+                rowRegion("loop"..j,x+w-55,cy,38,32,function()
                     chapterLoop(j,time,list[j+1] and list[j+1].time or s.duration)
                 end,"Loop chapter")
                 icon("loop",x+w-36,cy+13,20,s.loop==j and red or white)
@@ -1694,8 +1806,16 @@ local function drawPanel()
                 label(x+79,cy+8,fit(clean(text):sub(split),13,w-94),13,4,active)
             else label(x+79,cy,first,13,4,active) end
         end
+        if cy-rh/2<top or cy+rh/2>bottom then
+            local clip=fmt("{\\clip(0,%d,%d,%d)}",top,W,bottom)
+            for n=begin,#events do events[n]=clip..events[n] end
+        end
     end
-    scrollBar(x+w-6,y+header,visible*rh,s.offset,visible,count,"offset")
+    if frame then
+        queueSheet(cells,firstRow,x+16,top+firstRow*rh-shift+8,top,bottom,
+            {cols=1,w=100,h=56,gap=0,pitch=rh,count=count,tileW=frame.w,tileH=frame.h})
+    end
+    scrollBar(x+w-6,top,height,s.scrollPos,visible,count,"offset")
 end
 
 
@@ -1791,7 +1911,7 @@ local function drawControls()
         x=x+tw+8
     end
     local mid=W/2
-    local i,c=chapterAt(s.time)
+    local i,c=currentChapter()
     if #s.chapters>0 and left-x>87 then
         local text,len=fit(c and title(c,i) or "Chapters",13,min(215,left-x-55))
         box(x,y-20,len+47,40,20,black,pillOpacity)
@@ -1975,15 +2095,15 @@ local function dragMove(r)
         else r.t=clamp((X-12)/(W-24),0,1)*s.duration end
     elseif r.scroll then
         local b=r.scroll
-        if b.kind=="offset" and s.panel=="playlist" then
+        if b.kind=="offset" then
             -- Hold the point where the user grabbed the thumb. Clicks
             -- outside it still center the thumb at the pointer.
             if not b.grab then
                 b.grab=Y>=b.top and Y<=b.top+b.h and Y-b.top or b.h/2
             end
             local pos=clamp((Y-b.y-b.grab)/max(1,b.range),0,1)*b.count
-            s.offset,s.gridScroll,s.gridVelocity=pos,pos,0
-            s.gridFocus=round(pos)*s.gridCols+1
+            s.offset,s.scrollPos,s.scrollVelocity=pos,pos,0
+            if s.panel=="playlist" then s.gridFocus=round(pos)*s.gridCols+1 end
         else s[b.kind]=round(clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count) end
     elseif r.id=="video" and not r.fast and (abs(X-r.x)>5 or abs(Y-r.y)>5) then
         s.drag=nil
@@ -2057,14 +2177,13 @@ local function wheel(dir,amount)
         s.focus=nil
         s.page=max(0,s.page-dir)
     elseif s.stats=="keys" and inside(10,10,min(W-20,560),H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
-    elseif s.panel=="playlist" then
+    elseif s.panel and (s.panel=="playlist" or X>W-344) then
+        local pitch=s.panel=="playlist" and s.gridPitch or panelPitch()
+        local step=listWheelStep(pitch,s.scrollPage or 1)
+        if step<=0 then return end
         s.gridKeyboard=false
-        local cols=s.gridCols or gridColumns()
-        local limit=max(0,math.ceil(#s.playlist/cols)-(s.gridRows or 1))
-        local step=clamp(opts.playlistScrollStep,.01,1)
-        s.offset=clamp(s.offset-dir*step*(amount or 1),0,limit)
-        s.gridFocus=round(s.offset)*cols+1
-    elseif s.panel and X>W-344 then s.offset=max(0,s.offset-dir)
+        s.offset=clamp(s.offset-dir*step*(amount or 1),0,s.scrollLimit or math.huge)
+        if s.panel=="playlist" then s.gridFocus=round(s.offset)*(s.gridCols or gridColumns())+1 end
     elseif r and r.id=="seek" then skip(dir*opts.skipBy)
     else adjustVolume(dir) end
 end
@@ -2141,12 +2260,13 @@ local function render()
     local visible=not s.panel and (s.menu or drag or now-s.last<(paused and opts.pauseHideDelay or opts.hideDelay)
         or (not paused and (lower or (Y>=0 and Y<54))))
     -- A finished cover sets refresh to zero even while the UI is idle.
-    local restingGrid=s.panel=="playlist" and s.grid==1 and s.gridScroll==s.offset
+    local restingGrid=s.panel=="playlist" and s.grid==1 and s.scrollPos==s.offset
     local idle=restingGrid or (not s.panel and ((not visible and s.fade==0) or (s.fade==1 and visible and paused)))
     if idle and not drag and not s.menu and not s.stats and not s.flash
         and not s.skip and not s.margin and not (thumbs.worker and thumbs.worker.key) and now-s.last>.55
         and now<(s.refresh or 0) and W==overlay.res_x and H==overlay.res_y then return end
-    events,hits,hot,thumbs.wanted,thumbs.coverRequest={},{},nil,{},nil
+    events,hits,hot,thumbs.wanted={},{},nil,{}
+    thumbs.coverRequest,thumbs.chapterRequest=nil,nil
     s.refresh=now+.12
     s.fade=animate(s.fade,visible,dt,.18)
     liftCaptions(s.fade>.4 and not s.panel)
@@ -2178,7 +2298,7 @@ local function render()
         drawTimeline(false)
     elseif skipping and not s.panel then opacity=1 drawTimeline(true) end
     opacity=1
-    if s.grid>0 then drawGrid(dt) elseif side then drawPanel() end
+    if s.grid>0 then drawGrid(dt) elseif side then drawPanel(dt) end
     if s.stats then drawStats() end
     if s.menu then drawMenu() end
     local id=hot and hot.id
