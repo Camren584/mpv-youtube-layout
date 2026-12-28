@@ -12,6 +12,8 @@ https://github.com/user-attachments/assets/640e2280-54aa-4aac-8da7-b08263473abe
 
 [Player](docs/player.jpg) · [Seek preview](docs/seeking.jpg) · [Skip indicator](docs/skip.jpg) · [Settings](docs/settings.jpg) · [Speed slider](docs/speed.jpg) · [Quality](docs/quality.jpg) · [Playlist](docs/playlist.jpg) · [Chapters](docs/chapters.jpg) · [Stats](docs/stats.jpg) · [Keyboard shortcuts](docs/shortcuts.jpg)
 
+**AI disclosure** — I used OpenAI Codex to write, debug and test code for this fork, draft the documentation and produce the demo. The video shows the controller running in mpv over an animated landscape generated with code.
+
 ## Install
 
 Install [mpv](https://mpv.io/installation/) first. Use a recent build with Lua and ASS overlays. Encoding support is needed for playlist thumbnails and fallback previews. This controller was tested on Windows with mpv 0.42.0-303-gaf4a2cd74.
