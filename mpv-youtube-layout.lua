@@ -1990,7 +1990,8 @@ end
 local function drawTooltip()
     if not hot or not hot.tip or s.drag or now-s.hoverAt<.22 then return end
     local key=opts.showShortcutTooltip and s.hints[hot.action]
-    if s.menu and not key then return end
+    local panelTab=hot.id:match("^pane%d+$")
+    if (s.menu or panelTab) and not key then return end
     local fk=max(1,fontScale())
     local _,kw=fit(key,12,nil,true)
     kw=key and kw+12 or 0
@@ -2017,6 +2018,10 @@ local function drawTooltip()
     local width=w+kw+20
     local x=clamp(hot.x+hot.w/2-width/2,6,W-width-6)
     local y=hot.y<45 and hot.y+hot.h+20 or hot.y-21
+    -- Keep tab shortcuts beside the panel, clear of its title and thumbnails.
+    if panelTab and W-panelWidth()-width>=32 then
+        x,y=W-panelWidth()-width-24,hot.y+hot.h/2
+    end
     if hot.y>=H-49 then
         y=H-83-(th-28)/2
         if H>=325 and x+width>W-356 and not s.menu then y=H-141-(th-28)/2 end
