@@ -133,12 +133,16 @@ Open a local video in a new mpv process. Move the mouse to reveal the red timeli
 | Adjust playback speed | < or > for 0.25× steps, or Settings → Playback speed |
 | Mute or unmute | M or click the speaker |
 | Change volume | Up or Down, scroll on the speaker, or drag its expanded slider |
-| Move audio earlier or later by 100 ms | Hold Ctrl and press minus or plus |
+| Move audio earlier or later by 100 ms | Ctrl+− or Ctrl++ |
+| Move subtitles earlier or later by 100 ms | Z or X |
+| Adjust audio or subtitle timing | In Settings, select Audio tracks or Subtitles/CC and expand the delay heading below the tracks |
+| Enter an exact delay | Click the value, type signed milliseconds, then press Enter to apply or Esc to cancel |
 | Reset audio delay to zero | Ctrl+0 |
+| Reset subtitle delay to zero | Ctrl+9 |
 | Toggle captions | C |
 | Toggle file loop or playlist autoplay | R or A |
 | Open settings | G or the gear |
-| More videos (playlist) | V or P |
+| More videos (playlist) | Scroll down over the video, V or P |
 | Browse chapters or transcript | H or Shift+V |
 | Copy path or URL | Ctrl+C, or Ctrl+Shift+C to include the time |
 | Screenshot | S |
@@ -155,7 +159,13 @@ When paused, the controls fade after three seconds of inactivity, even if the po
 
 ### More videos
 
-Click the bottom center arrow or press **V** or **P**. The playlist slides up over the video. Use the wheel for small movements or drag the scrollbar to jump through the list. Click a thumbnail or use the arrow keys and **Enter** to choose a video. Click the down arrow or press **Esc** to close it.
+Scroll down over the video to reveal the playlist. A gentle scroll opens it slowly and a quick flick opens it faster. Lift your fingers and swipe again to browse without moving the pointer. If the second swipe starts during the opening animation, the cards move once the panel settles.
+
+On supported Windows touchpads, 64-bit mpv with LuaJIT checks two-finger contact while mpv has focus. This separates a new swipe from the first swipe’s momentum. The script does not track finger positions or save touchpad reports. When contact data is unavailable, a 160 ms pause between wheel events separates gestures.
+
+You can also click the bottom center arrow or press **V** or **P**. When you open it this way, the first scroll browses the list. Click a thumbnail or use the arrow keys and **Enter** to choose a video. To close the playlist, scroll up once more at the top, click the down arrow or press **Esc**.
+
+Lists ease into place with a slight bounce. Dragging a scrollbar gives you direct control. The wheel still seeks over the timeline and changes volume over the speaker or its slider.
 
 More videos, Timeline, Chapters and Transcript follow your Windows mouse wheel setting by default. Each line moves all four lists by the height of one transcript row. At three lines per notch, that’s two chapter rows or part of a playlist card. **One screen at a time** moves one visible page of the open list. A setting of zero disables wheel scrolling in these lists.
 
@@ -172,14 +182,38 @@ Once playback starts, mpv prepares thumbnails for up to 24 nearby local entries 
 Right-click for the [context menu](docs/context.jpg) with loop, copy, screenshot and diagnostics actions. Press **G** to open Settings. Use the wheel, arrows and Enter to navigate.
 
 - **Playback speed** — Drag from 0.25× to 3×. The minus and plus buttons, wheel and Up/Down keys adjust by 0.05×. Presets apply immediately. Choose **1.0** to reset, then use the back arrow or Enter to return to Settings.
-- **Volume boost** — Replaces Voice boost. Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Drag, scroll or use Up/Down outside the menu. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
+- **Audio tracks and Subtitles/CC** — Click a track or use Up/Down and Enter to select it. In long lists, scroll over the tracks or drag the scrollbar. The heading and delay controls stay in place. The back arrow returns to Settings.
+- **Collapsible sections** — Click a heading or its chevron to show or hide that section. Track lists open expanded. Both delays start collapsed and show the current offset. The controller remembers each delay section independently in `mpv-youtube-layout.state` in your mpv config folder. It saves only whether the sections are open. With `--no-config` or a read-only folder, the choices last for the current session.
+- **Audio delay and Subtitle delay** — Drag left for earlier playback or right for later playback. The slider, −/+ buttons, wheel over the delay controls and Left/Right keys adjust timing in 100 ms steps. The slider starts at ±5 seconds and expands for larger offsets. Hover over **Reset** to see the shortcut. **Ctrl+0** clears audio delay and **Ctrl+9** clears subtitle delay. Each leaves the other offset untouched.
+- **Exact timing** — Click the value beside the pencil and type a whole number of milliseconds, such as `-375` for 375 ms earlier. Press Enter or click the check mark to apply. Esc or × discards the edit.
+- **Volume** — The speaker shows an outline with an × when muted or at zero, one wave up to 50% and two waves above 50%. Use Up/Down during playback, scroll over the speaker or drag its slider.
+- **Volume boost** — Enabling it unlocks up to 200% without increasing the current level. The mark halfway along the expanded slider is 100%. The red part indicates amplification above 100%, which can cause distortion. Turning boost off brings levels above 100% back down and restores mpv’s previous volume limit.
 - **Stable volume** — Smooths changes in loudness with FFmpeg’s `dynaudnorm` audio filter. Select an audio track first. The filter must be available in your mpv build.
 - **English dialogue** — When mpv automatically picks an English or unlabelled partial track such as **Signs/Songs**, the controller looks for full English subtitles. It respects explicit track choices and disabled subtitles. Use **Settings → Subtitles/CC** to switch tracks, or set `preferEnglishDialogue=no` to keep mpv’s automatic choice.
 - **Closed captions** — On resume, the controller checks a small sample of a local MP4 for embedded caption packets. When detected, mpv can prepare the EIA-608 track before decoding the video and use a five-second lead-in. If the track still needs to be discovered, the controller keeps the eight-second fallback on seekable local videos without a separate subtitle track. It restores normal seek settings if no EIA-608 track is active.
 - **Seeking with captions** — Exact seeks keep five seconds of earlier video to rebuild the caption. Longer custom settings are preserved. The first skip takes effect immediately. Rapid repeats are grouped so the decoder can go directly to the new position. Selecting a previously inactive EIA-608 track with **C** or **Subtitles/CC** also rebuilds the current line locally. Set `repairClosedCaptions=no` to opt out. The repair cannot restore data missing from the source or change text burned into the picture.
-- **Transcript** — Press **Shift+V** to browse timed text from the selected subtitle track. Click a line to seek to it. If the list is empty, pick a text track in **Subtitles/CC** or drop an SRT file onto the video. Only cues loaded by mpv appear, so the list can grow during playback. Image subtitles and spoken audio alone cannot supply the text.
+- **Transcript** — Press **Shift+V** to browse timed text. Click a line to seek to it, including the current subtitle delay. Choose a text track in **Subtitles/CC** or drop an SRT or LRC file onto mpv. For most formats the list grows as mpv loads more cues. Image subtitles and spoken audio alone cannot supply the text.
+- **Timed lyrics** — Transcript reads the full selected local UTF-8 `.lrc` file, even after a late start. It handles repeated timestamps, blank lines and inline word timing. With no track selected, it also looks for a matching file such as `song.lrc` beside `song.flac`. Standalone lyrics honor the LRC offset tag. For a selected track the timings follow mpv's text decoder. Use `--force-window=yes` if an audio file has no player window.
 - **Sleep timer** — Pauses playback after the chosen interval.
 - **[Quality](docs/quality.jpg)** — Switches among the video tracks mpv has loaded. A label such as **1080p60** means 1080 lines at about 60 frames per second. **Auto** returns to mpv’s default track selection for this file. It does not adapt the bitrate as network speed changes. With one video track, the menu shows **Only quality available**. The controller cannot add missing resolutions or fetch other versions of a stream.
+
+### Notifications and Stats for nerds
+
+Standard mpv adjustments such as subtitle delay, debanding, zoom and track changes use the same centered notification as volume. The controller leaves explicit input.conf bindings in control. Native messages that mpv handles directly, including custom `show-text` output, use a centered translucent box below the title. Scripts that draw their own overlays keep their own appearance.
+
+Press **Shift+I** to open Stats for nerds. Click a tab or use the left and right arrows to change pages. Scroll with the wheel, the up and down arrows or the scrollbar. **?** opens the smoothly scrolling keyboard reference.
+
+| Page | Readings |
+| --- | --- |
+| Overview | Viewport, frames, resolution, codecs, sync and live cache graphs |
+| Media | File tags, chapters, display, video and audio formats, HDR, frame details and filters |
+| Timings | GPU rendering passes and totals, with last, average and peak times in microseconds |
+| Cache | Packet queue, read-ahead, memory, disk, seeks and buffered ranges |
+| Tracks | Video, audio and subtitle tracks with their IDs, flags, languages and codec details |
+| Sync | Display timing, dropped frames, speed corrections and rolling sync measurements |
+| Perf | Internal performance counters reported by mpv |
+
+Available readings depend on the file, playback state, output driver and mpv build. The keyboard reference and stats use the same wheel preferences as the playlist, with one system line per text row.
 
 ## Media and platform support
 
@@ -247,7 +281,7 @@ mpv --no-config --no-audio --vo=null --pause --slang=eng --script=mpv-youtube-la
 
 The playlist and panel tests set a fixed three-line scroll distance so their click targets work with any Windows setting. The playlist test loads the sample twice to expose two video tracks. It checks background loading, thumbnail reuse, wheel distance, clicks on clipped rows, cover visibility during scrolling and the Quality menu. It needs an mpv build with encoding support. The font size test checks rendered labels, tooltip widths, container sizes and scrolling at larger text sizes. The last command checks subtitle selection with temporary in-memory tracks.
 
-The panel test uses a longer sample so the Timeline tab has enough rows to scroll. It creates chapters just after frame boundaries and an in-memory transcript, then checks repeated paused chapter jumps, wheel movement, clicks and scrollbar dragging.
+The panel test uses a longer sample so the Timeline tab has enough rows to scroll. It creates chapters just after frame boundaries and an in-memory transcript, then checks repeated paused chapter jumps, wheel movement, clicks and scrollbar dragging. It switches to `tests/timing.lrc` to check early and repeated cues after a late seek, then switches back to SRT.
 
 ```sh
 mpv --no-config --no-audio --ovc=libx264 --ovcopts=preset=ultrafast --o=long.mp4 "av://lavfi:testsrc2=size=480x270:duration=900:rate=2"

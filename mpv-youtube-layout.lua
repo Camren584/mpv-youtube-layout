@@ -102,7 +102,8 @@ local red,white,black = opts.seekbarFgColor, "FFFFFF","000000"
 local overlay = mp.create_osd_overlay("ass-events")
 overlay.z = 1000
 local s = {playlist={},fade=1, last=clock(), frame=0, chapters={}, tracks={}, mx=-1, my=-1,
-    spin=0, vol=0, seek=0, dock=0, grid=0, stats=false, offset=0, page=0, actions={}, keys={}}
+    spin=0, vol=0, seek=0, dock=0, grid=0, stats=false, offset=0, actions={}, keys={}}
+local scroll={}
 local function wake() s.last=clock() s.refresh=0 end
 local function flash(label, icon)
     s.flash={text=label,icon=icon,at=clock()}
@@ -155,9 +156,11 @@ local function label(x,y,str,size,align,bold,c,a,shadow)
         escaped[str]=mp.command_native({"escape-ass",str})
         escapeCount=escapeCount+1
     end
-    events[#events+1]=fmt("{\\an%d\\pos(%.2f,%.2f)\\q2\\fn%s\\fs%.2f\\b%d\\bord0\\shad0%s%s}%s",
-        align or 5,x,y,opts.font,size*1.12*fontScale(),bold and 1 or 0,color(c,a),
-        shadow and "\\shad1\\4a&H80&" or "",escaped[str])
+    -- With mpv's boxed native OSD, ASS \shad shadows the whole rectangle.
+    -- Draw the glyphs themselves behind the title and preview labels.
+    if shadow then label(x+1,y+1,str,size,align,bold,black,(a or 1)*.5) end
+    events[#events+1]=fmt("{\\an%d\\pos(%.2f,%.2f)\\q2\\fn%s\\fs%.2f\\b%d\\bord0\\shad0%s}%s",
+        align or 5,x,y,opts.font,size*1.12*fontScale(),bold and 1 or 0,color(c,a),escaped[str])
 end
 
 -- Original vector icons. Coordinates are local to a 24 by 24 view box.
@@ -166,9 +169,6 @@ local paths={
     pause="m 5 3 l 10 3 10 21 5 21 m 14 3 l 19 3 19 21 14 21",
     next="m 4 4 l 16 12 4 20 m 17 4 l 20 4 20 20 17 20",
     prev="m 20 4 l 8 12 20 20 m 4 4 l 7 4 7 20 4 20",
-    speaker="m 1 10 b 1 8 2 8 4 7 l 11 2 b 12 1 13 1 13 3 l 13 21 b 13 23 12 23 11 22 l 4 17 b 2 16 1 16 1 14",
-    wave="m 16 6 b 20 9 20 15 16 18 l 15 16 b 18 14 18 10 15 8 m 19 3 b 25 8 25 16 19 21 l 18 19 b 23 15 23 9 18 5",
-    mute="m 15 9 l 16 7 19 10 22 7 24 9 21 12 24 15 22 17 19 14 16 17 15 15 18 12",
     close="m 3 5 l 5 3 12 10 19 3 21 5 14 12 21 19 19 21 12 14 5 21 3 19 10 12",
     up="m 3 15 l 12 6 21 15 19 17 12 10 5 17",
     right="m 8 4 l 10 2 20 12 10 22 8 20 16 12",
@@ -187,19 +187,42 @@ local paths={
     quality="m 1 6 l 5 6 b 6 2 12 2 13 6 l 23 6 23 8 13 8 b 12 12 6 12 5 8 l 1 8 m 9 5 b 6 5 6 9 9 9 12 9 12 5 9 5 m 1 16 l 11 16 b 12 12 18 12 19 16 l 23 16 23 18 19 18 b 18 22 12 22 11 18 l 1 18 m 15 15 b 12 15 12 19 15 19 18 19 18 15 15 15",
     replay="m 4 2 l 7 5 b 19 -3 30 15 18 21 10 26 2 20 2 13 l 5 13 b 6 21 18 23 20 14 21 8 15 3 9 7 l 12 10 4 10",
 }
-local frame="m 3 3 l 21 3 b 23 3 24 4 24 6 l 24 18 b 24 20 23 21 21 21 l 3 21 b 1 21 0 20 0 18 l 0 6 b 0 4 1 3 3 3 m 3 5 b 2 5 2 5 2 6 l 2 18 b 2 19 2 19 3 19 l 21 19 b 22 19 22 19 22 18 l 22 6 b 22 5 22 5 21 5"
-paths.pip=frame.." m 12 11 l 20 11 20 17 12 17"
-paths.screen=frame
-paths.theater=frame.." m 2 15 l 22 15 22 17 2 17 m 10 6 l 7 10 10 13 9 14 4 10 9 5 m 14 6 l 15 5 20 10 15 14 14 13 17 10"
-paths.camera="m 1 6 l 6 6 8 3 16 3 18 6 23 6 23 21 1 21 m 3 8 l 3 19 21 19 21 8 17 8 15 5 9 5 7 8 m 12 8 b 19 8 19 18 12 18 5 18 5 8 12 8 m 12 10 b 8 10 8 16 12 16 16 16 16 10 12 10"
-paths.cc=frame.." m 11 10 b 10 6 4 7 4 12 4 17 10 18 11 14 l 9 13 b 8 16 6 15 6 12 6 9 8 8 9 11 m 20 10 b 19 6 13 7 13 12 13 17 19 18 20 14 l 18 13 b 17 16 15 15 15 12 15 9 17 8 18 11"
-local ring="m 12 1 b 27 1 27 23 12 23 -3 23 -3 1 12 1 m 12 3 b 0 3 0 21 12 21 24 21 24 3 12 3"
-paths.info=ring.." m 11 6 l 13 6 13 8 11 8 m 11 10 l 13 10 13 18 11 18"
-paths.sound=ring.." m 6 10 l 8 10 8 14 6 14 m 11 6 l 13 6 13 18 11 18 m 16 9 l 18 9 18 15 16 15"
+do
+    local frame="m 3 3 l 21 3 b 23 3 24 4 24 6 l 24 18 b 24 20 23 21 21 21 l 3 21 b 1 21 0 20 0 18 l 0 6 b 0 4 1 3 3 3 m 3 5 b 2 5 2 5 2 6 l 2 18 b 2 19 2 19 3 19 l 21 19 b 22 19 22 19 22 18 l 22 6 b 22 5 22 5 21 5"
+    paths.pip=frame.." m 12 11 l 20 11 20 17 12 17"
+    paths.screen=frame
+    paths.theater=frame.." m 2 15 l 22 15 22 17 2 17 m 10 6 l 7 10 10 13 9 14 4 10 9 5 m 14 6 l 15 5 20 10 15 14 14 13 17 10"
+    paths.camera="m 1 6 l 6 6 8 3 16 3 18 6 23 6 23 21 1 21 m 3 8 l 3 19 21 19 21 8 17 8 15 5 9 5 7 8 m 12 8 b 19 8 19 18 12 18 5 18 5 8 12 8 m 12 10 b 8 10 8 16 12 16 16 16 16 10 12 10"
+    paths.cc=frame.." m 11 10 b 10 6 4 7 4 12 4 17 10 18 11 14 l 9 13 b 8 16 6 15 6 12 6 9 8 8 9 11 m 20 10 b 19 6 13 7 13 12 13 17 19 18 20 14 l 18 13 b 17 16 15 15 15 12 15 9 17 8 18 11"
+    local ring="m 12 1 b 27 1 27 23 12 23 -3 23 -3 1 12 1 m 12 3 b 0 3 0 21 12 21 24 21 24 3 12 3"
+    paths.info=ring.." m 11 6 l 13 6 13 8 11 8 m 11 10 l 13 10 13 18 11 18"
+    paths.clock="m 12 0 b 28 0 28 24 12 24 -4 24 -4 0 12 0 m 12 3 b 0 3 0 21 12 21 24 21 24 3 12 3 m 11 5 l 14 5 14 11 18 14 16 16 11 13"
+    paths.pencil="m 3 16 l 15 4 20 9 8 21 2 22 m 17 2 l 18 1 b 19 0 20 0 21 1 l 23 3 b 24 4 24 5 23 6 l 22 7"
+    paths.sound=ring.." m 6 10 l 8 10 8 14 6 14 m 11 6 l 13 6 13 18 11 18 m 16 9 l 18 9 18 15 16 15"
+    local speaker="m 0 12 b 0 9 2 7 4 6 l 11 2 b 12 1 13 1 13 3 l 13 21 b 13 23 12 23 11 22 l 4 18 b 2 17 0 15 0 12"
+    local outline=speaker.." m 11 4 l 5 8 b 1 10 1 14 5 16 l 11 20"
+    local inner=" m 16 6 b 20 9 20 15 16 18 15 18 15 17 15 16 18 14 18 10 15 8 15 7 15 6 16 6"
+    local outer=" m 19 3 b 26 8 26 16 19 21 18 21 18 20 18 19 23 15 23 9 18 5 18 4 18 3 19 3"
+    paths.lowVolume=speaker..inner
+    paths.volume=paths.lowVolume..outer
+    paths.boost=outline..inner..outer
+    paths.muted=outline.." m 16 8 b 15 7 14 9 15 10 l 17 12 15 14 b 14 15 15 17 16 16 l 19 13 22 16 b 23 17 24 15 23 14 l 21 12 23 10 b 24 9 23 7 22 8 l 19 11"
+    paths.audioTracks="m 10 2 b 17 2 17 12 10 12 3 12 3 2 10 2 m 10 4 b 6 4 6 10 10 10 14 10 14 4 10 4"
+        .." m 1 22 b 1 10 19 10 19 22 19 23 17 23 17 22 17 13 3 13 3 22 3 23 1 23 1 22"
+        .." m 17 2 b 21 5 21 9 17 12 16 12 15 11 16 10 18 8 18 6 16 4 15 3 16 2 17 2"
+        .." m 20 0 b 25 4 25 10 20 14 19 14 18 13 19 12 23 9 23 5 19 2 18 1 19 0 20 0"
+end
+local function volumeIcon(level)
+    return level<=0 and "muted" or level<=50 and "lowVolume" or "volume"
+end
 local function icon(name,x,y,d,c,a,angle)
-    if name=="volume" or name=="muted" then
-        icon("speaker",x,y,d,c,a)
-        name=name=="muted" and "mute" or "wave"
+    if name=="audio-delay" or name=="sub-delay" then
+        local audio=name=="audio-delay"
+        icon(audio and "audioTracks" or "cc",x-d*.05,y-d*.08,d*.92,c,a)
+        local cx,cy=x+d*.28,y+d*.27
+        dot(cx,cy,d*.32,"151515",a)
+        icon("clock",cx,cy,d*.54,c,a)
+        return
     elseif name=="more" then
         for i=-1,1 do dot(x+i*d*.3,y,d*.085,c,a) end
         return
@@ -661,9 +684,17 @@ local function syncThumbs()
     end
 end
 
+local stats={pages={"Overview","Media","Timings","Cache","Tracks","Sync","Perf"}}
+function stats.select(mode,page)
+    s.stats,s.statPage=mode,page or 1
+    s.statsList={offset=0,scrollPos=0,scrollVelocity=0}
+    s.nextSample,s.history=0,{}
+end
 local function statsRows()
     local video=native("video-params",{})
     local cache=native("demuxer-cache-state",{})
+    local decoder=get("hwdec-current","no")
+    local sync=num("avsync")
     return {
         {"Viewport / Frames",fmt("%d × %d   /   %d dropped of %d",round(W*scale),round(H*scale),
             num("frame-drop-count",0),num("estimated-frame-number",0))},
@@ -671,7 +702,8 @@ local function statsRows()
         {"Volume / Speed",fmt("%d%%  /  %g×",round(num("volume",0)),num("speed",1))},
         {"Codecs",get("video-format","—").."  /  "..get("audio-codec-name","—")},
         {"Color",(video.primaries or "—").."  /  "..(video.gamma or "—")},
-        {"Decoder",get("hwdec-current","no").."  /  "..get("current-vo","—")},
+        {"Decoder / Output",(decoder=="no" and "Software" or decoder).."  /  "..get("current-vo","—")},
+        {"A/V sync",sync and fmt("%+.1f ms",sync*1000) or "—"},
         {"Read speed",fmt("%.0f kbps",num("cache-speed",0)*.008)},
         {"Cache size",fmt("%.2f MB",(cache["fw-bytes"] or 0)/1048576)},
         {"Buffer health",fmt("%.2f s",num("demuxer-cache-duration",0))},
@@ -758,7 +790,7 @@ local function volume(v)
     v=round(clamp(v,0,volumeLimit()))
     set("volume",v)
     set("mute",false)
-    flash(v.."%",v==0 and "muted" or "volume")
+    flash(v.."%",volumeIcon(v))
 end
 local function adjustVolume(dir) volume(num("volume",0)+dir*opts.volumeStep) end
 local function togglePlay()
@@ -924,7 +956,135 @@ local function speed(v)
     if num("speed")~=target then set("speed",target) end
     if s.menu~="speed" then flash(fmt("%g×",num("speed",1)),"speed") end
 end
-local function stepSpeed(dir) speed(num("speed",1)+dir*.05) end
+local delays={
+    ["audio-delay"]={kind="audio",heading="Audio tracks",name="Audio delay",icon="audioTracks",reset="sync",key="Ctrl+0"},
+    ["sub-delay"]={kind="sub",heading="Subtitle tracks",name="Subtitle delay",icon="cc",reset="sub-sync",key="Ctrl+9"},
+}
+local delayStep=100 -- milliseconds
+local function delayText(prop)
+    local ms=round(num(prop,0)*1000)
+    return ms==0 and "0 ms" or fmt("%+d ms",ms)
+end
+local delayEdit={}
+-- Save only the two disclosure choices. Keep --no-config sessions in memory
+-- and never write sync offsets, media paths or settings to the user's .conf.
+do
+    local dir=native("config") and mp.command_native({"expand-path","~~home/"})
+    local path=dir and dir~="" and utils.join_path(dir,layout..".state")
+    local function readState()
+        local file=path and io.open(path,"r")
+        if not file then return end
+        local state=file:read(128) or ""
+        file:close()
+        for key,value in state:gmatch("([%a%-]+)=(%a+)") do
+            if delays[key] then delays[key].expanded=value=="open" end
+        end
+    end
+    readState()
+    function delayEdit.fold(folded)
+        if s.delayFolded==folded then return end
+        s.delayFolded=folded
+        readState() -- another player may have changed the other section
+        delays[s.menu].expanded=not folded
+        if not path then return end
+        local file,err=io.open(path,"w")
+        if not file then
+            mp.msg.warn("Cannot save delay panel preferences: "..tostring(err))
+            path=nil
+            return
+        end
+        for _,key in ipairs({"audio-delay","sub-delay"}) do
+            file:write(key,"=",delays[key].expanded and "open" or "closed","\n")
+        end
+        file:close()
+    end
+end
+-- Keep a draft separate from playback. A temporary input section takes
+-- priority over mpv's number-to-seek bindings only while the field has focus.
+do
+    local section=mp.get_script_name().."-delay-input"
+    local defined=false
+    function delayEdit.cancel()
+        if not s.edit then return end
+        mp.disable_key_bindings(section)
+        s.edit=nil
+        s.readKeys=0
+    end
+    function delayEdit.apply()
+        local e=s.edit
+        local ms=e and tonumber(e.text)
+        if ms and e.prop==s.menu and set(e.prop,ms/1000) then delayEdit.cancel() end
+    end
+    local function input(key)
+        local e=s.edit
+        if not e then return end
+        local text,pos=e.text,e.pos
+        if key=="Ctrl+a" then e.selected=true return end
+        if key=="LEFT" then pos=e.selected and 0 or max(0,pos-1)
+        elseif key=="RIGHT" then pos=e.selected and #text or min(#text,pos+1)
+        elseif key=="HOME" then pos=0
+        elseif key=="END" then pos=#text
+        elseif key=="UP" or key=="DOWN" then
+            text=tostring((tonumber(text) or 0)+(key=="UP" and delayStep or -delayStep))
+            pos=#text
+        elseif key=="Ctrl+v" then
+            local value=get("clipboard/text",""):match("^%s*([+-]?%d+)%s*$")
+            if not value then return end
+            text,pos=value,#value
+        else
+            if e.selected then text,pos="",0 end
+            if key=="BS" then
+                if pos>0 then text,pos=text:sub(1,pos-1)..text:sub(pos+1),pos-1 end
+            elseif key=="DEL" then text=text:sub(1,pos)..text:sub(pos+2)
+            elseif key=="-" or key=="+" then
+                local digits=text:gsub("^[+-]","")
+                text,pos=key..digits,max(1,pos+1+#digits-#text)
+            else text,pos=text:sub(1,pos)..key..text:sub(pos+1),pos+1 end
+        end
+        if text:match("^[+-]?%d*$") and #text<=10 then
+            e.text,e.pos,e.selected=text,pos,false
+        end
+    end
+    local function defineKeys()
+        local bindings={{"ENTER",delayEdit.apply},{"KP_ENTER",delayEdit.apply},{"ESC",delayEdit.cancel}}
+        local function bind(key,value)
+            bindings[#bindings+1]={key,function() input(value or key) end}
+        end
+        for n=0,9 do bind(tostring(n)) bind("KP"..n,tostring(n)) end
+        for _,key in ipairs({"-","+","LEFT","RIGHT","HOME","END","UP","DOWN","BS","DEL","Ctrl+a","Ctrl+v"}) do
+            bind(key)
+        end
+        bind("KP_SUBTRACT","-")
+        bind("KP_ADD","+")
+        -- Suppress printable playback shortcuts, including quit and frame-step.
+        for key in ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.,<>?[]="):gmatch(".") do
+            bindings[#bindings+1]={key,"ignore"}
+        end
+        bindings[#bindings+1]={"SPACE","ignore"}
+        mp.set_key_bindings(bindings,section,"force")
+        defined=true
+    end
+    function delayEdit.begin()
+        if not delays[s.menu] then return end
+        s.focus=nil
+        if s.edit then s.edit.selected=true return end
+        if not defined then defineKeys() end
+        local text=tostring(round(num(s.menu,0)*1000))
+        s.edit={prop=s.menu,text=text,pos=#text,selected=true}
+        mp.enable_key_bindings(section)
+    end
+end
+local function stepSlider(dir)
+    if s.menu=="speed" then
+        speed(num("speed",1)+dir*.05)
+    elseif delays[s.menu] then
+        delayEdit.cancel()
+        delayEdit.fold(false)
+        s.focus=nil
+        -- Keep any existing fine offset, even if it came from outside the OSC.
+        set(s.menu,(round(num(s.menu,0)*1000)+dir*delayStep)/1000)
+    end
+end
 local function pip()
     if s.pip then
         local p=s.pip
@@ -979,19 +1139,24 @@ end
 -- A bitmap cover would obscure an ASS menu or the shortcut list.
 local function closeGrid()
     if s.panel=="playlist" then s.panel=nil end
-    s.grid=0
+    s.grid,s.gridOpen=0,nil
 end
 local function menu(which,x,y)
+    delayEdit.cancel()
     if which then closeGrid() end
-    s.rows=nil
+    s.rows,s.delayY=nil,nil
+    s.tracksFolded=false
+    s.delayFolded=delays[which] and not delays[which].expanded or false
     s.menu=which
     s.menuX,s.menuY=x,y
-    s.page,s.focus,s.opened=0,nil,clock()
+    s.menuList=which and {offset=0,scrollPos=0,scrollVelocity=0}
+    s.focus,s.opened=nil,clock()
     wake()
 end
+local function menuBack() menu("settings") end
 local function panel(which)
     menu(nil)
-    s.panel=which
+    s.panel,s.gridOpen=which,nil
     if which then s.offset=0 end
     if which=="chapters" then s.offset=max(0,currentChapter()-2)
     elseif which=="playlist" then
@@ -999,17 +1164,16 @@ local function panel(which)
         s.gridFocus=num("playlist-pos",0)+1
         s.gridCols=nil
         s.gridKeyboard=false
-    elseif which=="transcript" then s.linesAt=0 end
+    elseif which=="transcript" then s.linesAt,s.lrc=0,nil end
     if which then
-        s.scrollPos,s.scrollVelocity=s.offset,0
-        s.scrollLimit,s.scrollPage=nil,nil
+        scroll.snap(s,s.offset)
+        s.scrollLimit,s.scrollPage,s.pitch=nil,nil,nil
     end
 end
 local function showStats(mode)
     closeGrid()
     menu(nil)
-    s.stats=s.stats~=mode and mode or false
-    s.keyScroll=0
+    stats.select(s.stats~=mode and mode or false)
     s.readKeys=0
 end
 local function dismiss()
@@ -1020,8 +1184,10 @@ local function dismiss()
     elseif native("fullscreen") then set("fullscreen",false)
     else s.last=0 end
 end
-local function screenshot()
-    cmd("screenshot","subtitles")
+local function screenshot(mode)
+    local shot,err=mp.command_native({"no-osd","screenshot",mode or "subtitles"})
+    flash(err and "Screenshot failed" or shot and shot.filename and
+        ("Saved  "..select(2,utils.split_path(shot.filename))) or "Screenshot saved","camera")
 end
 local function togglePanel(name) if s.panel==name then panel(nil) else panel(name) end end
 local function toggleMenu(name) if s.menu==name then menu(nil) else menu(name) end end
@@ -1031,27 +1197,29 @@ local function gridMove(dx,dy)
     s.gridFocus=clamp(s.gridFocus+dx+dy*cols,1,#s.playlist)
     s.gridKeyboard=true
     local row=floor((s.gridFocus-1)/cols)
-    s.offset=clamp(s.offset,row-(s.gridRows or 1)+1,row)
+    scroll.to(s,clamp(s.offset,row-(s.gridRows or 1)+1,row))
 end
 local function playCard(index)
     panel(nil)
     if index~=num("playlist-pos",0)+1 then cmd("playlist-play-index",index-1) end
 end
 local function nav(dir)
-    if s.menu=="speed" then stepSpeed(-dir)
+    if s.menu=="speed" then stepSlider(-dir)
+    elseif s.tracksFolded and s.menu then s.tracksFolded=false
     elseif s.menu and s.rows then
         local count=#s.rows
         s.focus=((s.focus or (dir>0 and 0 or 1))+dir-1)%max(1,count)+1
-        s.page=clamp(s.page,s.focus-s.visibleRows,s.focus-1)
-    elseif s.stats=="keys" then s.keyScroll=max(0,s.keyScroll+dir)
+        scroll.to(s.menuList,clamp(s.menuList.offset,s.focus-s.visibleRows,s.focus-1))
+    elseif s.stats then
+        scroll.by(s.statsList,dir)
     elseif s.panel=="playlist" then gridMove(0,dir)
-    elseif s.panel then s.offset=max(0,s.offset+dir)
+    elseif s.panel then scroll.by(s,dir)
     else adjustVolume(-dir) end
 end
 local function activate()
-    if s.menu=="speed" then menu("settings")
+    if s.menu=="speed" or (delays[s.menu] and not s.focus) then menuBack()
     elseif s.menu and s.rows then
-        local row=s.rows[s.focus or (s.page+1)]
+        local row=s.rows[s.focus or (floor(s.menuList.offset)+1)]
         if row then row.fn() end
     elseif s.panel=="playlist" then playCard(s.gridFocus)
     else set("fullscreen",not native("fullscreen")) end
@@ -1073,11 +1241,15 @@ local function space(e)
         elseif not e.canceled then togglePlay() end
     end
 end
+local function run(id) return s.actions[id].fn end
+local nativeBindings={}
 -- The same action IDs drive buttons, the shortcut reference and hover hints.
+local controllerKeys={}
 local function action(id,description,keys,fn,repeated)
     s.actions[id]={name=description,fn=fn}
     if opts.shortcuts then
         for i,key in ipairs(keys) do
+            controllerKeys[key]=true
             local name=id.."-"..i
             s.keys["script-binding "..mp.get_script_name().."/"..name]=id
             if key=="SPACE" then mp.add_forced_key_binding(key,name,space,{complex=true})
@@ -1088,14 +1260,20 @@ end
 action("play","Play / pause",{"k","SPACE"},togglePlay)
 action("mute","Mute / unmute",{"m"},function()
     set("mute",not native("mute"))
-    flash("",native("mute") and "muted" or "volume")
+    flash("",volumeIcon(native("mute") and 0 or num("volume",0)))
 end)
 action("up","Volume up / navigate up",{"UP"},function() nav(-1) end,true)
 action("down","Volume down / navigate down",{"DOWN"},function() nav(1) end,true)
 action("volume","Adjust volume",{},function() end)
-action("sync","Reset audio delay",{"Ctrl+0"},function()
-    if set("audio-delay",0) then mp.osd_message("A/V delay  0 ms") end
-end)
+for prop,group in pairs(delays) do
+    action(group.reset,"Reset "..group.name:lower(),{group.key},function()
+        if s.menu==prop then
+            delayEdit.cancel()
+            s.focus=nil
+        end
+        if set(prop,0) then flash(group.name.."  0 ms",prop) end
+    end)
+end
 action("full","Toggle fullscreen",{"f"},function() set("fullscreen",not native("fullscreen")) end)
 action("pip","Miniplayer",{"i"},pip)
 action("theater","Toggle theater mode",{"t"},function()
@@ -1134,7 +1312,10 @@ for _,pair in ipairs({{"LEFT",-opts.skipBy},{"RIGHT",opts.skipBy},{"j",-opts.ski
     local delta=pair[2]
     local arrow=pair[1]=="LEFT" or pair[1]=="RIGHT"
     action("skip"..pair[1],fmt("Seek %+g seconds",delta),{pair[1]},function()
-        if s.panel=="playlist" and arrow and not s.menu then gridMove(delta>0 and 1 or -1,0)
+        if arrow and delays[s.menu] then stepSlider(delta>0 and 1 or -1)
+        elseif arrow and s.stats=="stats" and not s.menu then
+            stats.select("stats",(s.statPage-1+(delta>0 and 1 or -1))%#stats.pages+1)
+        elseif s.panel=="playlist" and arrow and not s.menu then gridMove(delta>0 and 1 or -1,0)
         else skip(delta) end
     end,true)
 end
@@ -1142,7 +1323,76 @@ for i=0,9 do
     local fraction=i/10
     action("percent"..i,"Jump to "..i*10 .."%",{tostring(i)},function() seek(s.duration*fraction) end)
 end
-local function run(id) return s.actions[id].fn end
+
+-- mpv doesn't publish the current OSD string as a property. Replay its stock
+-- adjustment shortcuts silently and read back the actual result. Weak bindings
+-- leave input.conf and other scripts' explicit shortcuts in control.
+do
+    local settings={
+        ["sub-pos"]="Subtitle position", ["sub-scale"]="Subtitle size",
+        ["sub-ass-override"]="Subtitle styling", ["sub-ass-use-video-data"]="Subtitle video data",
+        ["sub-visibility"]="Captions", ["secondary-sub-visibility"]="Secondary captions",
+        sub="Subtitles", audio="Audio track", video="Video track", edition="Edition",
+        ["video-zoom"]="Zoom", ["window-scale"]="Window scale", ["video-rotate"]="Rotation",
+        ["video-aspect-override"]="Aspect ratio", ["video-pan-x"]="Pan X", ["video-pan-y"]="Pan Y",
+        ["video-align-x"]="Align X", ["video-align-y"]="Align Y",
+        ["video-scale-x"]="Scale X", ["video-scale-y"]="Scale Y",
+        contrast="Contrast", brightness="Brightness", gamma="Gamma", saturation="Saturation",
+        panscan="Pan and scan", deband="Deband", deinterlace="Deinterlace", hwdec="Hardware decoding",
+        ["loop-file"]="Loop", volume="Volume", mute="Mute", speed="Speed", chapter="Chapter",
+        ontop="Always on top", pause="Pause", fullscreen="Fullscreen",
+    }
+    local function notify(prop)
+        if delays[prop] then
+            flash(delays[prop].name.."  "..delayText(prop),prop)
+        elseif prop=="volume" or prop=="mute" then
+            local v=num("volume",0)
+            local muted=native("mute")
+            flash(muted and "Muted" or round(v).."%",volumeIcon(muted and 0 or v))
+        elseif prop=="speed" then flash(fmt("%g×",num("speed",1)),"speed")
+        elseif prop=="pause" then flash("",native("pause") and "pause" or "play")
+        elseif prop=="chapter" then
+            local i,c=currentChapter()
+            flash(c and title(c,i) or "No chapter","list")
+        else
+            local value=mp.get_property_osd(prop,"")
+            if value=="yes" then value="On" elseif value=="no" then value="Off"
+            elseif value=="" then value="Unavailable" end
+            local ic=prop:match("^sub") and "cc" or prop=="audio" and "audioTracks" or "quality"
+            flash(settings[prop].."  "..value,ic)
+        end
+    end
+    local function wrap(b,i)
+        if b.section~="default" or b.owner or not b.is_weak or b.priority<0 or controllerKeys[b.key] then return end
+        local command=b.cmd:gsub("^repeatable ","")
+        local function bind(fn,repeated)
+            local id="setting-"..i
+            nativeBindings["script-binding "..mp.get_script_name().."/"..id]=b
+            mp.add_key_binding(b.key,id,fn,{repeatable=repeated or false})
+        end
+        if command=="show-progress" then
+            return bind(function()
+                wake()
+                flash(timecode(num("time-pos",0)).." / "..timecode(num("duration",0)),"play")
+            end)
+        end
+        if command=="screenshot video" or command=="screenshot window" then
+            return bind(function() screenshot(command:match("%S+$")) end)
+        end
+        local verb,prop=command:match("^(%S+)%s+([%w%-]+)")
+        if verb=="sub-step" then prop="sub-delay"
+        elseif verb~="add" and verb~="cycle" and verb~="cycle-values" and verb~="set" and verb~="multiply" then return end
+        if not (settings[prop] or delays[prop]) then return end
+        -- The keypad has compound reset and diagonal-pan commands.
+        local silent="no-osd "..command:gsub(";%s*no%-osd ","; "):gsub(";%s*","; no-osd ")
+        bind(function()
+            if mp.command(silent) then notify(prop) else flash("Setting unavailable","info") end
+        end,verb=="add" or verb=="sub-step" or verb=="multiply")
+    end
+    if opts.shortcuts then
+        for i,b in ipairs(native("input-bindings",{})) do wrap(b,i) end
+    end
+end
 local function keyName(k)
     if k:match("%+%u$") then return (k:gsub("%+(%u)$","+Shift+%1")) end
     if #k==1 and k:match("%u") then return "Shift+"..k end
@@ -1150,7 +1400,8 @@ local function keyName(k)
 end
 local aliases={["cycle pause"]="play",["cycle fullscreen"]="full",["cycle mute"]="mute",
     ["cycle sub-visibility"]="cc",["quit"]="quit",["screenshot"]="shot",["cycle window-maximized"]="theater",
-    ["cycle window-minimized"]="minimize",["playlist-next"]="next",["playlist-prev"]="prev"}
+    ["cycle window-minimized"]="minimize",["playlist-next"]="next",["playlist-prev"]="prev",
+    ["set audio-delay 0"]="sync",["set sub-delay 0"]="sub-sync"}
 local function readBindings()
     s.readKeys=now+2
     local active={}
@@ -1165,15 +1416,25 @@ local function readBindings()
         {key="Right-click",desc="More options",group=1},
         {key="Hold click / Space",desc="Play at 2×",group=1},
         {key="Drag upward",desc="Precise seeking on the timeline",group=1},
-        {key="Mouse wheel",desc="Volume / seek on timeline",group=1},
+        {key="Scroll down",desc="Open More videos",group=1},
+        {key="Scroll up at top",desc="Close More videos",group=1},
+        {key="Mouse wheel",desc="Volume on speaker / seek on timeline",group=1},
     },{}
-    local preferred={}
+    local preferred,delayKeys={},{}
     for key,b in pairs(active) do
         local command=b.cmd:gsub("^nonscalable ","")
         local id=s.keys[command] or aliases[command]
         local ours=b.owner==mp.get_script_name()
-        if id or (not ours and b.cmd~="ignore") then
+        local source=nativeBindings[command] or b
+        if id or source~=b or (not ours and b.cmd~="ignore") then
             local name=keyName(key)
+            local prop,amount=source.cmd:match("^add ([%w%-]+)%s+([%+%-%.%d]+)$")
+            if delays[prop] and tonumber(amount) then
+                local keys=delayKeys[prop] or {}
+                local n=tonumber(amount)<0 and 1 or 2
+                if not keys[n] or #name<#keys[n] then keys[n]=name end
+                delayKeys[prop]=keys
+            end
             if id and not key:find("MBTN") then
                 -- Prefer the controller's keyboard binding over media keys
                 -- such as NEXT, even when the latter has a shorter name.
@@ -1181,7 +1442,7 @@ local function readBindings()
                 if id=="playlist" and key=="v" then rank=0 end
                 if rank<(preferred[id] or math.huge) then s.hints[id],preferred[id]=name,rank end
             end
-            local desc=s.actions[id] and s.actions[id].name or b.comment or b.cmd
+            local desc=s.actions[id] and s.actions[id].name or source.comment or source.cmd
             s.help[#s.help+1]={key=name,desc=desc,group=id and 1 or 2}
         end
     end
@@ -1191,6 +1452,9 @@ local function readBindings()
     end)
     if s.hints.up and s.hints.down then s.hints.volume=s.hints.up.." "..s.hints.down end
     if s.hints.faster and s.hints.slower then s.hints.speed=s.hints.slower.." "..s.hints.faster end
+    for prop,keys in pairs(delayKeys) do
+        if keys[1] and keys[2] then s.hints[prop]=table.concat(keys,"  ") end
+    end
 end
 
 
@@ -1200,15 +1464,19 @@ local function switch(x,y,on,auto)
     dot(pos,y,9,on and black or white)
     if auto then icon(on and "play" or "pause",pos,y,11,on and white or black) end
 end
-local function scrollBar(x,y,height,offset,visible,total,kind)
+local function clipRow(begin,top,bottom)
+    local clip=fmt("{\\clip(0,%d,%d,%d)}",round(top),W,round(bottom))
+    for n=begin,#events do events[n]=clip..events[n] end
+end
+local function scrollBar(x,y,height,list,visible,total)
     if visible>=total then return end
-    local h=max(22,height*visible/total)
+    local offset=clamp(list.scrollPos,0,total-visible)
+    local h=max(min(22,height*.75),height*visible/total)
     local pos=y+(height-h)*offset/(total-visible)
     box(x-2,y,4,height,2,white,.09)
     box(x-2,pos,4,h,2,white,.65)
-    if region("scroll",x-6,y,12,height) then
-        hot.scroll={kind=kind,y=y,h=h,top=pos,range=height-h,count=total-visible}
-    end
+    region("scroll",x-6,y,12,height)
+    hits[#hits].scroll={list=list,y=y,h=h,top=pos,range=height-h,count=total-visible}
 end
 local function filterEnabled(name)
     for _,f in ipairs(native("af",{})) do if f.label==name then return true end end
@@ -1249,6 +1517,7 @@ local function videoQualities()
     return list,current,#list>1 and get("file-local-options/vid")=="auto"
 end
 
+local headings={sleep="Sleep timer",video="Quality"}
 local function menuRows()
     local rows={}
     local function add(name,ico,fn,id,value,sub)
@@ -1257,11 +1526,22 @@ local function menuRows()
     local function go(name,ico,page,value,id)
         add(name,ico,function() menu(page) end,id,value or "",true)
     end
+    local function trackRow(name,page)
+        local group=delays[page]
+        local value="Off"
+        for _,t in ipairs(s.tracks) do
+            if t.type==group.kind and t.selected and (group.kind~="sub" or native("sub-visibility")) then
+                value=trackName(t)
+                break
+            end
+        end
+        go(name,group.icon,page,value,group.kind=="sub" and "cc" or nil)
+    end
     local function once(name,ico,id,fn)
         add(name,ico,function() local f=fn or run(id) menu(nil) f() end,id)
     end
     local function choice(name,selected,fn)
-        add(name,selected and "check",function() fn() menu("settings") end)
+        add(name,selected and "check",function() fn() menuBack() end)
     end
     local m=s.menu
     if m=="context" then
@@ -1278,17 +1558,11 @@ local function menuRows()
         once("Keyboard shortcuts","text","keys")
         once("Stats for nerds","info","stats")
     elseif m=="settings" then
-        local current={sub="Off",audio="Off"}
-        for _,t in ipairs(s.tracks) do
-            if t.selected and (t.type~="sub" or native("sub-visibility")) then
-                current[t.type]=trackName(t)
-            end
-        end
         add("Stable volume","sound",stableVolume,nil,filterEnabled(normalizer))
-        add("Volume boost","volume",boost,nil,s.previousMax~=nil)
+        add("Volume boost","boost",boost,nil,s.previousMax~=nil)
         add("Miniplayer","pip",run("pip"),"pip",s.pip~=nil)
-        go("Audio track","speaker","audio",current.audio)
-        go("Subtitles/CC","cc","sub",current.sub,"cc")
+        trackRow("Audio tracks","audio-delay")
+        trackRow("Subtitles/CC","sub-delay")
         go("Sleep timer","moon","sleep",s.sleep and timecode(s.sleep-now) or "Off")
         local v=num("speed",1)
         go("Playback speed","speed","speed",v==1 and "Normal" or fmt("%g×",v),"speed")
@@ -1322,13 +1596,20 @@ local function menuRows()
                 s.sleep=v>0 and clock()+v*60 or nil
             end)
         end
-    else
-        local sub=m=="sub"
-        if sub then choice("Off",not native("sub-visibility") or not num("sid"),function() set("sub-visibility",false) end) end
-        local n=#rows
+    elseif delays[m] then
+        local kind=delays[m].kind
+        local function track(name,selected,fn)
+            add(name,selected and "check",function()
+                delayEdit.cancel()
+                s.focus=nil
+                fn()
+            end)
+        end
+        local sub=kind=="sub"
+        if sub then track("Off",not native("sub-visibility") or not num("sid"),function() set("sub-visibility",false) end) end
         for _,t in ipairs(s.tracks) do
-            if t.type==m then
-                choice(trackName(t).."   ·   "..t.id,t.selected and (not sub or native("sub-visibility")),function()
+            if t.type==kind then
+                track(trackName(t).."   ·   "..t.id,t.selected and (not sub or native("sub-visibility")),function()
                     if sub then
                         selectSubtitle(t.id)
                         set("sub-visibility",true)
@@ -1336,7 +1617,7 @@ local function menuRows()
                 end)
             end
         end
-        if #rows==n then add("No tracks available",nil,function() menu("settings") end) end
+        if #rows==0 then add("No tracks available",nil,function() end) end
     end
     return rows
 end
@@ -1348,37 +1629,137 @@ end
 local function sliderSpeed(f)
     return f<=normal and .25+.75*f/normal or 1+2*(f-normal)/(1-normal)
 end
-local function drawSpeedMenu()
-    local w,h=min(max(330,round(230*fontScale())),W-24),min(max(250,round(170*fontScale())),H-76)
-    local x=W-w-12
-    opacity=clamp((now-s.opened)*8,0,1)
-    local y=H-62-h+8*(1-opacity)
-    local unit=h/250
-    local v=num("speed",1)
-    region("menu",x,y,w,h)
-    box(x,y,w,h,12,black,.65)
-    if region("back",x,y,w,56*unit,function() menu("settings") end,"Back") then
-        box(x+3,y+3,w-6,56*unit-6,10,white,.1)
+function delayEdit.draw(cx,cy,w,unit)
+    local e=s.edit
+    local fw=min(w-112,max(148,140*fontScale()))
+    local h=38*unit
+    local left,top=cx-fw/2,cy-h/2
+    local over=region("rowValue",left,top,fw,h,delayEdit.begin)
+    local size=min(18,26*unit/fontScale())
+    if not e then
+        box(left,top,fw,h,9,white,over and .2 or .09)
+        local value=delayText(s.menu)
+        local _,width=fit(value,size,nil,true)
+        label(cx-9,cy,value,size*min(1,(fw-42)/width),5,true)
+        icon("pencil",left+fw-18,cy,13,white,over and 1 or .68)
+        return
     end
-    icon("back",x+24,y+28*unit,15)
-    label(x+48,y+28*unit,"Playback speed",13,4,true)
-    box(x,y+56*unit,w,1,0,white,.18)
-    label(x+w/2,y+92*unit,fmt("%.2fx",v),min(18,26*unit),5,true)
+    -- The unit stays outside the editable text. Select the existing number
+    -- on the first click so a new signed value can be typed immediately.
+    local unitSize=min(13,18*unit/fontScale())
+    local _,suffix=fit("ms",unitSize)
+    local _,width=fit(e.text,size,nil,true)
+    size=size*min(1,(fw-suffix-36)/max(1,width))
+    local x=left+14
+    box(left,top,fw,h,9,white,.9)
+    box(left+1.5,top+1.5,fw-3,h-3,8,"191919")
+    if e.selected then
+        box(x-3,top+5,select(2,fit(e.text,size,nil,true))+6,h-10,3,"BC6225")
+    elseif now%1<.6 then
+        box(x+select(2,fit(e.text:sub(1,e.pos),size,nil,true)),top+7,1.5,h-14,0,white)
+    end
+    label(x,cy,e.text,size,4,true)
+    label(left+fw-12,cy,"ms",unitSize,6,false,white,.75)
+    local function button(id,bx,ico,fn,enabled)
+        local hover=region(id,bx-20,cy-h/2,40,h,fn)
+        dot(bx,cy,min(16,h/2),white,hover and enabled and .32 or .15)
+        icon(ico,bx,cy,min(17,h*.6),white,enabled and 1 or .35)
+    end
+    button("rowCancel",left-26,"close",delayEdit.cancel,true)
+    button("rowApply",left+fw+26,"check",delayEdit.apply,tonumber(e.text)~=nil)
+end
+-- The track list and delay controls can be folded independently. Keep the
+-- selected track and current offset readable even when both are closed.
+local function sectionHeader(x,y,w,h,tracks,summary)
+    local group=delays[s.menu]
+    local folded=s[tracks and "tracksFolded" or "delayFolded"]
+    local name=tracks and group.heading or group.name
+    local function toggle()
+        if tracks then s.tracksFolded=not folded
+        else
+            delayEdit.cancel()
+            delayEdit.fold(not folded)
+        end
+        s.focus=nil
+    end
+    local hover=region(tracks and "rowTracks" or "rowDelay",x,y,w,h,toggle)
+    if hover then box(x+3,y+3,w-6,h-6,9,white,.1) end
+    -- Reserve the same space as the back arrow without shrinking the hit area.
+    if not tracks then
+        x,w=x+40,w-40
+        region("rowDelayIcon",x,y,40,h,toggle,name,s.menu)
+    end
+    local cy=y+h/2
+    icon(tracks and group.icon or s.menu,x+21,cy,min(23,h*.65))
+    icon(folded and "down" or "up",x+w-22,cy,15)
+    local padding=39
+    local room=w-padding-54
+    local size=min(tracks and 15 or 13,h*.47/fontScale())
+    local _,tw=fit(name,size,nil,true)
+    local reserve=tracks and min(80,room*.32) or max(68,52*fontScale())
+    size=size*min(1,(room-reserve)/tw)
+    label(x+padding,cy,name,size,4,true)
+    if folded and summary then
+        local space=room-select(2,fit(name,size,nil,true))
+        local font=min(13,h*.46/fontScale())
+        if not tracks then font=font*min(1,space/select(2,fit(summary,font))) end
+        label(x+w-44,cy,tracks and fit(summary,font,space) or summary,font,6,false,white,.8)
+    end
+end
+local function drawSlider(x,y,w,h)
+    local delay=delays[s.menu]
+    local unit=h/(delay and (s.delayFolded and 56 or 194) or 250)
+    local v=num(s.menu,delay and 0 or 1)
+    if delay then
+        s.delayY=nil
+        box(x,y,w,1,0,white,.19)
+        sectionHeader(x,y,w,56*unit,false,delayText(s.menu))
+        if s.delayFolded then return end
+        s.delayY=y
+        local resetWidth=max(68,52*fontScale())
+        local rx,ry=x+w-44-resetWidth,y+13*unit
+        local reset=s.actions[delay.reset]
+        local over=region("rowReset",rx,ry,resetWidth,30*unit,reset.fn,reset.name,delay.reset)
+        box(rx,ry,resetWidth,30*unit,15*unit,white,over and .28 or .14)
+        label(rx+resetWidth/2,ry+15*unit,"Reset",min(12,17*unit/fontScale()),5,true)
+        delayEdit.draw(x+w/2,y+92*unit,w,unit)
+    else
+        if region("back",x,y,w,56*unit,menuBack,"Back") then
+            box(x+3,y+3,w-6,56*unit-6,10,white,.1)
+        end
+        icon("back",x+24,y+28*unit,15)
+        label(x+48,y+28*unit,"Playback speed",13,4,true)
+        box(x,y+56*unit,w,1,0,white,.18)
+        label(x+w/2,y+92*unit,fmt("%.2fx",v),min(18,26*unit),5,true)
+    end
     local cy=y+142*unit
     for _,direction in ipairs({-1,1}) do
         local cx=x+(direction<0 and 32 or w-32)
         local r=min(16,22*unit)
-        local over=region("rowStep"..direction,cx-20,cy-r,40,2*r,function() stepSpeed(direction) end)
+        local over=region("rowStep"..direction,cx-20,cy-r,40,2*r,function() stepSlider(direction) end)
         dot(cx,cy,r,white,over and .27 or .12)
         box(cx-5,cy-1.2,10,2.4,1,white)
         if direction>0 then box(cx-1.2,cy-5,2.4,10,1,white) end
     end
     local start,width=x+64,w-128
-    local amount=width*clamp(speedFraction(v),0,1)
-    local over=region("rowSpeed",start-10,cy-16,width+20,32)
+    -- Freeze the range while dragging, even when moving a large saved offset
+    -- back through zero. The center of the bipolar track always means sync.
+    local range=delay and (s.drag and s.drag.range or max(5,math.ceil(abs(v))))
+    local amount=width*clamp(delay and (.5+v/(2*range)) or speedFraction(v),0,1)
+    local hitHeight=min(32,44*unit)
+    local over=region("rowSlider",start-10,cy-hitHeight/2,width+20,hitHeight)
+    hits[#hits].prop,hits[#hits].range=s.menu,range
     box(start,cy-2,width,4,2,white,.42)
-    box(start,cy-2,amount,4,2,white)
-    dot(start+amount,cy,(over or s.drag and s.drag.id=="rowSpeed") and 9 or 8,white)
+    local origin=delay and width/2 or 0
+    box(start+min(origin,amount),cy-2,abs(amount-origin),4,2,white)
+    if delay then box(start+origin-1,cy-6,2,12,1,white,.85) end
+    dot(start+amount,cy,(over or s.drag and s.drag.id=="rowSlider") and 9 or 8,white)
+    if delay then
+        local size=min(11,14*unit/fontScale())
+        label(start,y+171*unit,"Earlier",size,4,false,white,.75)
+        label(start+width,y+171*unit,"Later",size,6,false,white,.75)
+        return
+    end
     local pw=(w-64)/5
     for i,preset in ipairs({1,1.25,1.5,2,3}) do
         local left=x+16+(i-1)*(pw+8)
@@ -1389,9 +1770,7 @@ local function drawSpeedMenu()
         label(left+pw/2,top+16*unit,fmt(preset==1.25 and "%.2f" or "%.1f",preset),12*factor,5,true)
         if i==1 then label(left+pw/2,y+226*unit,"Normal",10*factor,5,true,white,.74) end
     end
-    opacity=1
 end
-local headings={audio="Audio track",sub="Subtitles/CC",sleep="Sleep timer",video="Quality"}
 local function qualityLabel(x,y,value,badge,auto,right,limit)
     local fk=max(1,fontScale())
     local main,width=fit((auto and "Auto (" or "")..value,14,limit)
@@ -1409,50 +1788,87 @@ local function qualityLabel(x,y,value,badge,auto,right,limit)
     end
     if auto then label(x,y,")",14,4) end
 end
-local function drawMenu()
-    if s.menu=="speed" then return drawSpeedMenu() end
+local function drawMenu(dt)
     local fk=max(1,fontScale())
     local context=s.menu=="context"
-    local heading=headings[s.menu]
+    local delay=delays[s.menu]
+    local heading=delay and delay.heading or headings[s.menu]
     local rows=menuRows()
     local rh=context and max(40,round(32*fk)) or max(48,round(40*fk))
     local top=heading and max(53,round(44*fk)) or 8
-    local count=clamp(floor((H-top-85)/rh),1,#rows)
     local baseW=context and 356 or s.menu=="video" and 262 or s.menu=="settings" and 342 or 306
     local w=min(W-24,round(baseW*(fk>1.1 and fk/1.1 or 1)))
-    local h=count*rh+top+8
+    -- Keep long menus below the title and window controls when space allows.
+    local available=H-(H>=360 and 112 or 76)
+    local footer=8
+    if delay or s.menu=="speed" then
+        w=min(max(330,round(230*fk)),W-24)
+        if delay then
+            -- Keep one track and the entire editor visible even in the miniplayer.
+            top=min(top,floor(available*.22))
+            rh=min(rh,floor(available*.19))
+            footer=min(max(194,round(132*fk)),available-top-rh)
+            if s.delayFolded then footer=round(footer*56/194) end
+        else
+            top=0
+            footer=min(max(250,round(170*fk)),available)
+        end
+    end
+    local count=s.tracksFolded and 0 or min(#rows,max(1,floor((available-top-footer)/rh)))
+    local h=count*rh+top+footer
     local x=clamp(s.menuX or W-12-w,12,W-w-12)
     local y=clamp(s.menuY or H-62-h,8,H-h-62)
+    local list=s.menuList
+    if delay and count>0 and (not s.rows or s.visibleRows==0) and #rows>count then
+        for i,row in ipairs(rows) do
+            if row.ico=="check" then
+                scroll.snap(list,clamp(i-1-floor(count/2),0,#rows-count))
+                break
+            end
+        end
+    end
     s.rows,s.visibleRows=rows,count
-    s.page=clamp(s.page,0,#rows-count)
     opacity=clamp((now-s.opened)*8,0,1)
     y=y+8*(1-opacity)
     region("menu",x,y,w,h)
     box(x,y,w,h,13,black,.65)
     if heading then
-        local bh=top-5
-        if region("back",x,y,w,bh,function() menu("settings") end,"Back") then box(x+3,y+3,w-6,bh-6,10,white,.12) end
+        local bh=s.tracksFolded and top or top-5
+        local bw=delay and 40 or w
+        if region("back",x,y,bw,bh,menuBack,"Back") then box(x+3,y+3,bw-6,bh-6,10,white,.12) end
         icon("back",x+23,y+bh/2,15)
-        label(x+44,y+bh/2,heading,15,4,true)
-        box(x,y+bh,w,1,0,white,.19)
+        if delay then
+            local active
+            if s.tracksFolded then
+                for _,r in ipairs(rows) do if r.ico=="check" then active=r.name break end end
+            end
+            sectionHeader(x+bw,y,w-bw,bh,true,active)
+        else label(x+44,y+bh/2,heading,15,4,true) end
+        if not s.tracksFolded then box(x,y+bh,w,1,0,white,.19) end
     end
-    for i=1,count do
-        local j=i+s.page
+    -- Only the list moves. Keep both the track heading and delay editor
+    -- stationary, and clip the mouse targets along with the partial rows.
+    local firstY,lastY=y+top,y+top+count*rh
+    local shift=count>0 and scroll.update(dt,rh,#rows,count,list) or 0
+    for j=max(1,floor(shift/rh)+1),min(#rows,count+math.ceil(shift/rh)) do
+        local begin=#events+1
         local r=rows[j]
-        local cy=y+top+rh*(i-.5)
-        local hovered=region("row"..j,x+3,cy-rh/2,w-6,rh,r.fn,r.name,r.id)
+        local cy=firstY+rh*(j-.5)-shift
+        local a,b=max(firstY,cy-rh/2),min(lastY,cy+rh/2)
+        local hovered=region("row"..j,x+3,a,w-6,b-a,r.fn,r.name,r.id)
         if hovered or s.focus==j then box(x+5,cy-rh/2+1,w-10,rh-2,8,white,.13) end
         icon(r.ico,x+28,cy,r.ico=="check" and 16 or 23)
         local hint=r.id and s.hints[r.id]
         local value=type(r.value)=="string" and r.value or ""
         local start=s.menu=="settings" and 64 or 48
         local reserved=r.sub and 90 or r.value~=nil and 70 or hint and select(2,fit(hint,12))+30 or 16
-        local text,nameW=fit(r.name,14,w-start-reserved)
+        local size=delay and min(14,rh*.55/fk) or 14
+        local text,nameW=fit(r.name,size,w-start-reserved)
         if s.menu=="video" then
             qualityLabel(x+44,cy-(r.detail and round(8*fk) or 0),r.name,r.badge,false,false,w-84)
             if r.detail then label(x+44,cy+round(9*fk),fit(r.detail,12,w-68),12,4,false,white,.76) end
         else
-            label(x+start,cy,text,14,4)
+            label(x+start,cy,text,size,4)
         end
         if r.sub then
             local room=w-start-nameW-50
@@ -1464,33 +1880,299 @@ local function drawMenu()
             icon("right",x+w-22,cy,11,white,.78)
         elseif type(r.value)=="boolean" then switch(x+w-38,cy,r.value)
         elseif hint then label(x+w-18,cy,hint,12,6,false,white,.72) end
+        if cy-rh/2<firstY or cy+rh/2>lastY then clipRow(begin,firstY,lastY) end
     end
-    scrollBar(x+w-6,y+top,count*rh,s.page,count,#rows,"page")
+    if count>0 then scrollBar(x+w-6,firstY,count*rh,list,count,#rows) end
+    if delay or s.menu=="speed" then drawSlider(x,lastY,w,footer) end
     opacity=1
 end
 
-local function sampleStats()
-    if now<(s.nextSample or 0) then return end
-    s.nextSample=now+.5
-    s.statRows=statsRows()
-    local values={num("cache-speed",0),num("demuxer-cache-state/fw-bytes",0),num("demuxer-cache-duration",0)}
-    for i,value in ipairs(values) do
-        local series=s.history[i]
-        series[#series+1]=value
-        if #series>40 then table.remove(series,1) end
+-- Only query the visible page. GPU passes and perf-info can be expensive
+-- and are unavailable on some output drivers.
+do
+    local function sorted(t)
+        local names={}
+        for name in pairs(t) do names[#names+1]=name end
+        table.sort(names)
+        return names
+    end
+    local labels={
+        ["current-vo"]="Video output",["current-ao"]="Audio output",["current-gpu-context"]="GPU context",
+        ["current-window-scale"]="Window scale",["display-names"]="Displays",["display-fps"]="Display Hz",
+        ["estimated-display-fps"]="Estimated Hz",["container-fps"]="Video FPS",["estimated-vf-fps"]="Filtered FPS",
+        ["hwdec-current"]="HW decoder",["deinterlace-active"]="Deinterlacing",
+        ["estimated-frame-number"]="Frame number",["estimated-frame-count"]="Total frames",
+        ["video-speed-correction"]="Video correction",["audio-speed-correction"]="Audio correction",
+        ["decoder-frame-drop-count"]="Decoder drops",["frame-drop-count"]="Output drops",
+        ["vo-delayed-frame-count"]="Delayed frames",["mistimed-frame-count"]="Mistimed frames",
+        ["vo-presentation-delay"]="Presentation",["display-sync-active"]="Display sync",
+        ["vsync-jitter"]="VSync jitter",["vsync-ratio"]="VSync ratio",avsync="A/V sync",
+        ["ao-volume"]="Output volume",["ao-mute"]="Output muted",vf="Video filters",af="Audio filters",
+        ["ff-index"]="FFmpeg index",["src-id"]="Demuxer ID",["program-id"]="Program ID",
+        ["codec-desc"]="Codec details",["decoder-desc"]="Decoder details",["external-filename"]="File",
+        ["max-cll"]="MaxCLL",["max-fall"]="MaxFALL",["max-pq-y"]="Max PQ (Y)",["avg-pq-y"]="Avg PQ (Y)",
+        w="Width",h="Height",dw="Display width",dh="Display height",par="Pixel aspect",sar="Storage aspect",
+        gamma="Transfer",colormatrix="Color matrix",colorlevels="Color levels",pixelformat="Pixel format",
+        ["hw-pixelformat"]="HW pixel format",samplerate="Sample rate",fps="FPS",id="ID",sub="Subtitles",
+    }
+    local function pretty(key)
+        key=key:gsub("^demux%-","")
+        return labels[key] or (key:gsub("[-_]"," "):gsub("^%l",string.upper))
+    end
+    local function valueOf(key,v)
+        if type(v)=="boolean" then return v and "Yes" or "No" end
+        if type(v)~="number" then return tostring(v) end
+        if v~=v then return "—" end
+        if key:match("bitrate$") then return fmt("%.2f kbps",v/1000) end
+        if key:match("samplerate$") then return v.." Hz" end
+        if key=="demux-duration" then return fmt("%.3f s",v) end
+        if key:match("fps$") then return fmt("%.3f fps",v) end
+        if key:match("^replaygain.*gain$") then return fmt("%+.2f dB",v) end
+        if key:match("luma$") or key=="max-cll" or key=="max-fall" or key:match("^scene%-") then
+            return fmt("%g cd/m²",v)
+        end
+        if key:match("%-pq%-y$") and v>=0 and v<=1 then
+            local p=v^(32/2523)
+            local nits=10000*(max(p-3424/4096,0)/(2413/128-2392/128*p))^(16384/2610)
+            return fmt("%.2f%% PQ   /   %.2f cd/m²",100*v,nits)
+        end
+        return fmt("%.7g",v)
+    end
+    -- Include new fields added by mpv, including crop, HDR and track flags.
+    local function fields(add,title,t,base)
+        local first=true
+        local flags={}
+        for _,key in ipairs(sorted(t)) do
+            local v=t[key]
+            if t.type and type(v)=="boolean" then
+                if v and key~="selected" then flags[#flags+1]=pretty(key) end
+            elseif type(v)~="table" and (not base or v~=base[key]) and v==v then
+                if first then add(title) first=false end
+                add(pretty(key),valueOf(key,v))
+            end
+        end
+        if #flags>0 then add("Flags",table.concat(flags,", ")) end
+    end
+    local function properties(add,names)
+        for key in names:gmatch("%S+") do
+            local v=mp.get_property_osd(key,"")
+            if v~="" then add(pretty(key),v=="yes" and "Yes" or v=="no" and "No" or v) end
+        end
+    end
+    local function media(add)
+        add("File")
+        properties(add,"filename media-title duration file-size file-format")
+        for _,tag in ipairs(native("display-tags",{})) do
+            local value=get("metadata/by-key/"..tag)
+            if value and tag:lower()~="title" then add(pretty(tag),value) end
+        end
+        for _,key in ipairs({"chapter","edition"}) do
+            local index=num(key=="edition" and "current-edition" or key)
+            if index and index>=0 then
+                local list=key.."-list/"
+                add(pretty(key),fmt("%d / %d   %s",index+1,num(list.."count",0),get(list..index.."/title","")))
+            end
+        end
+        add("Display")
+        properties(add,"current-vo display-names current-gpu-context current-window-scale display-fps estimated-display-fps deinterlace deinterlace-active")
+        local dim=native("osd-dimensions",{})
+        if dim.w and dim.h then
+            add("Video area",fmt("%d × %d   at %d, %d",dim.w-(dim.ml or 0)-(dim.mr or 0),
+                dim.h-(dim.mt or 0)-(dim.mb or 0),dim.ml or 0,dim.mt or 0))
+        end
+        fields(add,"Display target",native("video-target-params",{}))
+        for _,kind in ipairs({"video","audio"}) do
+            local track=native("current-tracks/"..kind)
+            local input=native(kind.."-params",{})
+            local output=native(kind.."-out-params",{})
+            if track or next(input) or next(output) then
+                add(pretty(kind))
+                if track then
+                    add("Codec",track["codec-desc"] or track.codec or "—")
+                    if track["codec-profile"] then add("Profile",track["codec-profile"]) end
+                    if track.decoder then add("Decoder",track.decoder) end
+                end
+                if kind=="video" then
+                    properties(add,"hwdec-current container-fps estimated-vf-fps video-bitrate estimated-frame-number estimated-frame-count vf")
+                    fields(add,"Frame",native("video-frame-info",{}))
+                else
+                    properties(add,"current-ao audio-device ao-volume ao-mute audio-delay audio-bitrate af")
+                end
+                fields(add,pretty(kind).." input",input)
+                fields(add,pretty(kind).." output changes",output,input)
+            end
+        end
+    end
+    local function timings(add)
+        local frames=native("vo-passes",{})
+        for _,name in ipairs(sorted(frames)) do
+            local passes=frames[name]
+            local last,avg,peak=0,0,0
+            for _,p in ipairs(passes) do
+                last,avg,peak=last+p.last,avg+p.avg,peak+p.peak
+            end
+            local function times(a,b,c) return fmt("%.1f / %.1f / %.1f µs",a/1000,b/1000,c/1000) end
+            add(pretty(name).."   ·   Last / average / peak")
+            add("Total",times(last,avg,peak))
+            for i,p in ipairs(passes) do
+                add(fmt("Pass %d   ·   %.1f%%",i,last>0 and 100*p.last/last or 0),p.desc or "—")
+                add("Time",times(p.last,p.avg,p.peak),p.samples)
+            end
+        end
+    end
+    local function cacheInfo(add)
+        local c=native("demuxer-cache-state")
+        if not c then return end
+        local function bytes(n) return fmt("%.2f MiB",(n or 0)/1048576) end
+        local a,b=c["reader-pts"],c["cache-end"]
+        local function stamp(t) return t and fmt("%.3f s",t) or "—" end
+        add("Packet queue",stamp(a).."  –  "..stamp(b))
+        local ahead=a and b and b-a or c["cache-duration"]
+        add("Read ahead",stamp(ahead),ahead)
+        add("State",c["debug-seeking"] and "Seeking to "..stamp(c["debug-seeking"]) or c.eof and "End of file"
+            or c.underrun and "Underrun" or c.idle and "Idle" or "Reading")
+        add("Input rate",bytes(c["raw-input-rate"]).."/s",c["raw-input-rate"])
+        add("Total RAM",bytes(c["total-bytes"]))
+        add("Forward RAM",bytes(c["fw-bytes"]),c["fw-bytes"])
+        add("Disk cache",c["file-cache-bytes"] and bytes(c["file-cache-bytes"]) or "Disabled")
+        add("Media seeks",c["debug-low-level-seeks"] or "—")
+        add("Stream seeks",c["debug-byte-level-seeks"] or "—")
+        add("Start cached",c["bof-cached"] and "Yes" or "No")
+        add("End cached",c["eof-cached"] and "Yes" or "No")
+        for i,r in ipairs(c["seekable-ranges"] or {}) do
+            add("Range "..i,stamp(r.start).."  –  "..stamp(r["end"]))
+        end
+    end
+    local function syncInfo(add)
+        properties(add,"video-sync display-sync-active display-fps estimated-display-fps container-fps estimated-vf-fps")
+        add("Frame counts")
+        for _,key in ipairs({"decoder-frame-drop-count","frame-drop-count","vo-delayed-frame-count","mistimed-frame-count"}) do
+            local v=num(key)
+            if v then add(pretty(key),v,v) end
+        end
+        add("Current   /   mean ± standard deviation")
+        for _,key in ipairs({"avsync","vo-presentation-delay","video-speed-correction","audio-speed-correction","vsync-ratio","vsync-jitter"}) do
+            local v=num(key)
+            if v then
+                local unit=""
+                if key=="avsync" or key=="vo-presentation-delay" then v,unit=v*1000," ms"
+                elseif key:find("correction") then v,unit=(v-1)*100,"%" end
+                local row=add(pretty(key),fmt("%.4f",v),v)
+                local sum,sum2=0,0
+                for _,x in ipairs(row.graph) do sum,sum2=sum+x,sum2+x*x end
+                local mean=sum/#row.graph
+                row[2]=fmt("%.4f / %.4f ± %.4f%s",v,mean,math.sqrt(max(0,sum2/#row.graph-mean^2)),unit)
+            end
+        end
+    end
+    local function tracks(add)
+        for _,t in ipairs(s.tracks) do
+            local title=fmt("%s %d%s",pretty(t.type),t.id,t.selected and "   ·   Selected" or "")
+            fields(add,title,t)
+        end
+    end
+    local function performance(add)
+        for i,p in ipairs(native("perf-info",{})) do
+            add(i.."   "..p.name)
+            add("Value",p.text or p.value or "—",p.value,p.name)
+        end
+    end
+    local pages={Media=media,Timings=timings,Cache=cacheInfo,Tracks=tracks,Sync=syncInfo,Perf=performance}
+    function stats.sample()
+        if now<(s.nextSample or 0) then return end
+        local page=stats.pages[s.statPage]
+        s.nextSample=now+(page=="Sync" and .1 or .5)
+        local rows={}
+        local function add(name,value,sample,seriesKey)
+            local row={name,value~=nil and tostring(value) or nil}
+            rows[#rows+1]=row
+            if type(sample)=="number" and sample==sample then
+                local key=seriesKey or name
+                local series=s.history[key] or {}
+                series[#series+1]=sample
+                if #series>40 then table.remove(series,1) end
+                s.history[key]=series
+                row.graph=series
+            elseif type(sample)=="table" then row.graph=sample end
+            return row
+        end
+        if page=="Overview" then
+            local graphs={["Read speed"]=num("cache-speed",0),["Cache size"]=num("demuxer-cache-state/fw-bytes",0),
+                ["Buffer health"]=num("demuxer-cache-duration",0)}
+            for _,row in ipairs(statsRows()) do add(row[1],row[2],graphs[row[1]]) end
+        else pages[page](add) end
+        if #rows==0 then add("No "..page:lower().." data reported by mpv") end
+        s.statRows=rows
     end
 end
-local function drawStats()
+function stats.graph(series,x,y,width,height,c)
+    local low,high=0,0
+    local first=max(1,#series-39)
+    for i=first,#series do low,high=min(low,series[i]),max(high,series[i]) end
+    box(x,y,width,height,1,black,.4)
+    local step=width/40
+    local k=height/max(1e-9,high-low)
+    local p=assdraw.ass_new()
+    p:an(7)
+    p:pos(x,y)
+    p:append("{\\bord0\\shad0"..color(c).."}")
+    p:draw_start()
+    for i=first,#series do
+        local value=series[i]*k
+        local top=clamp(high*k-max(0,value),0,height-1)
+        local left=(i-first)*step
+        p:rect_cw(left,top,left+step,min(height,top+max(1,abs(value))))
+    end
+    p:draw_stop()
+    if #series>0 then events[#events+1]=p.text end
+end
+
+-- Wrap diagnostic values at sample time, never on each animation frame.
+-- Keep the complete text accessible, including file names and GPU passes.
+function stats.layout(w,fk)
+    if s.layoutSource==s.statRows and s.layoutWidth==w then return s.layoutRows end
+    local rows={}
+    local col=min(round(135*fk),round(w*.38))
+    local size=min(11.5,w/(27*fk))
+    local function wrap(text,width,bold)
+        local lines={}
+        text=clean(text)
+        while text~="" do
+            local part=fit(text,size,width,bold)
+            if part==text then lines[#lines+1]=text break end
+            local cut=part:sub(1,-4)
+            local len=cut:match("^.*%s()") or #cut+1
+            if len<=1 then break end
+            lines[#lines+1]=cut:sub(1,len-1)
+            text=text:sub(len):gsub("^%s+","")
+        end
+        return lines
+    end
+    for i,row in ipairs(s.statRows) do
+        local section=not row[2]
+        local left=wrap(row[1],section and w-32 or col-14,true)
+        local right=wrap(row[2],w-col-28,false)
+        for j=1,max(#left,#right) do
+            rows[#rows+1]={name=left[j],value=right[j],section=section,col=col,size=size,
+                graph=j==1 and row.graph,color=i%2==0 and "CC9638" or "BABA42"}
+        end
+    end
+    s.layoutSource,s.layoutWidth,s.layoutRows=s.statRows,w,rows
+    return rows
+end
+
+local function drawStats(dt)
     local keys=s.stats=="keys"
-    if not keys then sampleStats() end
-    local rows=keys and s.help or s.statRows
     local fk=max(1,fontScale())
     local w=min(W-20,round((keys and 560 or 502)*fk))
     s.statsWidth=w
+    if not keys then stats.sample() end
+    local rows=keys and s.help or stats.layout(w,fk)
     local tabH=max(29,round(22*fk))
-    local header=20+tabH
-    local rh=keys and round(26*fk) or min(round(16*fk),(H-header-29)/#rows)
-    local visible=keys and min(#rows,max(1,floor((H-header-61)/rh))) or #rows
+    local navH=keys and 0 or round(31*fk)
+    local header=20+tabH+navH
+    local rh=round((keys and 26 or 16)*fk)
+    local visible=min(#rows,max(1,floor((H-header-61)/rh)))
     local h=visible*rh+header
     region("statsbox",10,10,w,h)
     box(10,10,w,h,6,"101010",.77)
@@ -1499,40 +2181,54 @@ local function drawStats()
     for i,v in ipairs({{"stats","Stats for nerds"},{"keys","Keyboard shortcuts  ?"}}) do
         local x=i==1 and 18 or 18+tab1+6
         local len=i==1 and tab1 or tab2
-        local over=region("tab"..i,x,15,len,tabH,function() s.stats=v[1] end,v[2],v[1])
+        local over=region("tab"..i,x,15,len,tabH,function() stats.select(v[1]) end,v[2],v[1])
         if over or s.stats==v[1] then box(x,16,len,tabH-2,6,white,.16) end
         label(x+len/2,15+tabH/2,v[2],12*tabScale/fk,5,true)
     end
     region("xstats",w-24,10,34,36,function() s.stats=false end,"Close","escape")
     icon("close",w-8,28,14)
-    s.keyScroll=clamp(s.keyScroll or 0,0,#rows-visible)
-    for i=1,visible do
-        local row=rows[i+s.keyScroll]
-        local y=header+rh*(i-.5)
+    if not keys then
+        local width=(w-14)/#stats.pages
+        local top=header-navH
+        box(18,header-5,w-16,1,0,white,.13)
+        for i,name in ipairs(stats.pages) do
+            local x=17+(i-1)*width
+            local selected=i==s.statPage
+            local over=region("statsPage"..i,x,top,width,navH,function() stats.select("stats",i) end)
+            if over then box(x,top,width,navH-5,5,white,.10) end
+            if selected then box(x+6,header-6,width-12,2,1,red) end
+            label(x+width/2,top+(navH-5)/2,name,min(11,width/(5.8*fk)),5,true,white,selected and 1 or .76)
+        end
+    end
+    local list=s.statsList
+    list.height=h
+    local shift=scroll.update(dt,rh,#rows,visible,list)
+    local first=max(0,floor(shift/rh))
+    for i=first+1,min(#rows,visible+math.ceil(shift/rh)) do
+        local row=rows[i]
+        local y=header+rh*(i-.5)-shift
+        local begin=#events+1
         if keys then
             if i%2==0 then box(17,y-rh/2,w-15,rh,3,white,.06) end
             local key,keyW=fit(row.key,12,min(round(127*fk),w*.45),true)
             label(27,y,fit(row.desc,13,w-keyW-51),13,4)
             label(w-12,y,key,12,6,true,"FFDEAC")
+        elseif row.section then
+            box(17,y-rh/2,w-15,rh,2,white,.09)
+            label(23,y,row.name,row.size,4,true,"FFDEAC")
         else
-            local col=min(round(140*fk),round(w*.45))
-            local val=col+10
-            local size=min(11.5,rh*.85/fk)
-            label(col,y,fit(row[1],size,col-18,true),size,6,true)
-            local series=s.history[i-6]
-            if series and w>val+240 then
-                local peak=1
-                for _,v in ipairs(series) do peak=max(peak,v) end
-                box(val,y-5,160,10,1,black,.43)
-                for j,v in ipairs(series) do
-                    local height=clamp(v/peak*10,.5,10)
-                    box(val+(j-1)*4,y+5-height,4,height,0,i==8 and "B3C965" or "D38E39")
-                end
-                label(w-10,y,fit(row[2],size,w-val-178),size,6)
-            else label(val,y,fit(row[2],size,w-val-5),size,4) end
+            label(row.col,y,row.name,row.size,6,true)
+            local x=row.col+10
+            local room=w-10-x
+            local width=row.graph and floor(room-select(2,fit(row.value,row.size))-12) or 0
+            if width>=40 then
+                stats.graph(row.graph,x,y-rh*.33,min(width,round(170*fk)),rh*.66,row.color)
+                label(w-10,y,row.value,row.size,6)
+            else label(x,y,row.value,row.size,4) end
         end
+        if y-rh/2<header or y+rh/2>h then clipRow(begin,header,h) end
     end
-    scrollBar(w+3,header,rh*visible,s.keyScroll,visible,#rows,"keyScroll")
+    scrollBar(w+3,header,rh*visible,list,visible,#rows)
 end
 
 local function chapterLoop(index,t,stop)
@@ -1587,13 +2283,125 @@ local function windowsWheelReader()
     return function() return cached end
 end
 local readWheelLines=windowsWheelReader()
+-- Wheel events include inertia and have no finger-up marker. On Windows
+-- read just contact count and tip state from the foreground touchpad. Use
+-- a private message-only window on this Lua thread; never take an existing
+-- registration from another input handler or subscribe to background input.
+function scroll.contact(pad,active)
+    if active and not pad.active then pad.id=pad.id+1 end
+    pad.active=active
+    if active then pad.last=clock() end
+end
+
+function scroll.windowsTouchpad()
+    local ffi=require "ffi"
+    if not ffi.abi("64bit") then return end
+    if not pcall(ffi.typeof,"yt_device") then ffi.cdef[[
+        typedef struct { unsigned short page, usage; unsigned flags; void *window; } yt_device;
+        typedef struct { unsigned kind, bytes; void *device; uintptr_t param;
+                         unsigned length, count; } yt_report;
+        unsigned GetRegisteredRawInputDevices(yt_device *, unsigned *, unsigned);
+        int RegisterRawInputDevices(yt_device *, unsigned, unsigned);
+        unsigned GetRawInputBuffer(void *, unsigned *, unsigned);
+        unsigned GetRawInputDeviceInfoW(void *, unsigned, void *, unsigned *);
+        void *CreateWindowExA(unsigned, const char *, const char *, unsigned,
+            int, int, int, int, void *, void *, void *, void *);
+        int DestroyWindow(void *);
+        int HidP_GetUsageValue(int, unsigned short, unsigned short, unsigned short,
+            unsigned *, void *, void *, unsigned);
+        int HidP_GetUsages(int, unsigned short, unsigned short, unsigned short *,
+            unsigned *, void *, void *, unsigned);
+    ]] end
+    local win,hid=ffi.load("user32"),ffi.load("hid")
+    local devices=ffi.new("yt_device[32]")
+    local size=ffi.new("unsigned[1]")
+    local stride=ffi.sizeof("yt_device")
+    local function available(owner)
+        size[0]=32
+        local n=win.GetRegisteredRawInputDevices(devices,size,stride)
+        if n>32 then return false end
+        for i=0,n-1 do
+            local d=devices[i]
+            if d.page==13 and (d.usage==5 or d.usage==0) then
+                return owner~=nil and d.window==owner
+            end
+        end
+        return owner==nil
+    end
+    if not available() then return end
+    local raw=ffi.new("uint8_t[65536]")
+    local usages=ffi.new("unsigned short[64]")
+    local count=ffi.new("unsigned[1]")
+    local device,descriptor
+    local window=win.CreateWindowExA(0,"STATIC",nil,0,0,0,0,0,ffi.cast("void *",-3),nil,nil,nil)
+    if window==nil then return end
+    local reg=ffi.new("yt_device[1]",{{13,5,0,window}})
+    if win.RegisterRawInputDevices(reg,1,stride)==0 then win.DestroyWindow(window) return end
+    local pad={id=0}
+    function pad.close()
+        if available(window) then
+            reg[0].window,reg[0].flags=nil,1 -- RIDEV_REMOVE
+            win.RegisterRawInputDevices(reg,1,stride)
+        end
+        win.DestroyWindow(window)
+    end
+    local function read(r,bytes)
+        if device~=r.device then
+            size[0]=0
+            if win.GetRawInputDeviceInfoW(r.device,0x20000005,nil,size)~=0
+                or size[0]==0 or size[0]>65536 then return end
+            local data=ffi.new("uint8_t[?]",size[0])
+            if win.GetRawInputDeviceInfoW(r.device,0x20000005,data,size)~=size[0] then return end
+            device,descriptor=r.device,data
+        end
+        for i=0,r.count-1 do
+            local p=bytes+i*r.length
+            size[0]=64
+            -- A zero count can be a continuation of a hybrid HID frame.
+            if hid.HidP_GetUsageValue(0,13,0,0x54,count,descriptor,p,r.length)==0x110000
+                and count[0]>0 and hid.HidP_GetUsages(0,13,0,usages,size,descriptor,p,r.length)==0x110000 then
+                local touching=false
+                for j=0,size[0]-1 do
+                    if usages[j]==0x42 then touching=true break end
+                end
+                scroll.contact(pad,touching and count[0]>=2)
+            end
+        end
+    end
+    function pad.poll()
+        size[0]=ffi.sizeof(raw)
+        local n=win.GetRawInputBuffer(raw,size,24) -- sizeof(RAWINPUTHEADER) on Win64
+        local offset=0
+        if n>2048 then return end
+        for i=1,n do
+            if offset+32>ffi.sizeof(raw) then break end
+            local r=ffi.cast("yt_report *",raw+offset)
+            if r.bytes<32 or offset+r.bytes>ffi.sizeof(raw) then break end
+            if r.kind==2 and r.length>0 and r.count<=(r.bytes-32)/r.length then
+                read(r,raw+offset+32)
+            end
+            offset=math.ceil((offset+r.bytes)/8)*8
+        end
+    end
+    return pad
+end
+function scroll.focus(_,focused)
+    if focused and not scroll.pad and windows then
+        local ok,pad=pcall(scroll.windowsTouchpad)
+        if ok then scroll.pad=pad end
+    elseif not focused and scroll.pad then
+        scroll.pad.close()
+        scroll.pad=nil
+    end
+end
+mp.observe_property("focused","bool",scroll.focus)
 local compactRow=max(48,round(40*fontScale()))
-local function listWheelStep(pitch,visible)
+local function listWheelStep(pitch,visible,lineHeight)
     if opts.playlistScrollStep>0 then return clamp(opts.playlistScrollStep,.01,1) end
     local lines=readWheelLines and readWheelLines() or 3
-    -- One system line has the same height in every list. Limit a notch to
-    -- one viewport, including Windows' WHEEL_PAGESCROLL (UINT_MAX).
-    return min(visible,lines*compactRow/pitch)
+    -- Panels use a compact transcript row as a line. The shortcut reference
+    -- uses its own smaller line height. Cap page scrolling at one viewport.
+    return min(visible,lines*(lineHeight or compactRow)/pitch)
 end
 local function panelPitch()
     return s.panel=="chapters" and max(72,round(60*fontScale())) or compactRow
@@ -1601,31 +2409,57 @@ end
 local function panelWidth()
     return min(W-24,max(316,round(260*fontScale())))
 end
--- Exact critically damped motion in rows. Retain velocity between wheel
--- ticks, but stop immediately on reversal, a scrollbar grab or a resize.
-local function scrollList(dt,pitch,total,visible)
-    local limit=max(0,total-visible)
-    s.scrollLimit,s.scrollPage=limit,visible
-    s.offset=clamp(s.offset,0,limit)
-    if s.scrollPos>limit then s.scrollPos,s.scrollVelocity=limit,0 end
-    local distance=s.offset-s.scrollPos
-    if (s.drag and s.drag.scroll) or abs(distance)*pitch*scale<.5 then
-        s.scrollPos,s.scrollVelocity=s.offset,0
-        return
+-- The target always stays inside the list. Only its drawn position can
+-- spring past an edge, so the thumb, focus and selected row remain valid.
+function scroll.snap(list,pos)
+    list.offset,list.scrollPos,list.scrollVelocity=pos,pos,0
+end
+function scroll.to(list,target)
+    target=clamp(target,0,list.scrollLimit or math.huge)
+    if (target-list.offset)*list.scrollVelocity<0 then list.scrollVelocity=0 end
+    list.offset=target
+end
+function scroll.by(list,delta)
+    if delta==0 then return end
+    local old=list.offset
+    scroll.to(list,old+delta)
+    if old==list.offset and list.scrollLimit and list.scrollLimit>0
+        and abs(list.scrollPos-old)*list.pitch<.5 then
+        -- A wheel tick against a settled edge produces a short, bounded tug.
+        list.scrollVelocity=clamp(delta*list.pitch*10,-440,440)/list.pitch
     end
-    local speed=s.scrollVelocity or 0
-    if speed*distance<0 then speed=0 end
-    local rate=22
-    dt=min(dt,1/30)
-    local decay=math.exp(-rate*dt)
-    -- Cap bursts in screen units too, so shorter rows don't lag behind.
-    local cap=4*compactRow/pitch
-    local travel=clamp(distance,-cap,cap)
-    local step=(rate*travel-speed)*dt
-    local remaining=(travel+step)*decay
-    s.scrollPos=s.scrollPos+travel-remaining
-    s.scrollVelocity=(speed+rate*step)*decay
-    if remaining*travel<=0 then s.scrollPos,s.scrollVelocity=s.offset,0 end
+end
+function scroll.update(dt,pitch,total,visible,list)
+    local limit=max(0,total-visible)
+    if list.scrollLimit~=limit or list.pitch~=pitch then
+        list.offset=clamp(list.offset,0,limit)
+        list.scrollPos=clamp(list.scrollPos,0,limit)
+        list.scrollVelocity=0
+    end
+    list.scrollLimit,list.scrollPage,list.pitch=limit,visible,pitch
+    local distance=list.offset-list.scrollPos
+    local speed=list.scrollVelocity
+    local pixels=pitch*scale
+    if limit==0 or (s.drag and s.drag.scroll and s.drag.scroll.list==list)
+        or (abs(distance)*pixels<.4 and abs(speed)*pixels<6) then
+        scroll.snap(list,list.offset)
+    else
+        -- Exact damped spring. A normal step overshoots by about 3% and
+        -- settles in under half a second, independent of the frame rate.
+        dt=min(dt,1/30)
+        local damping,frequency=18,16
+        local decay=math.exp(-damping*dt)
+        local c,k=math.cos(frequency*dt),math.sin(frequency*dt)/frequency
+        local cap=4*compactRow/pitch
+        local travel=clamp(distance,-cap,cap)
+        local remaining=decay*((c+damping*k)*travel-k*speed)
+        local pos=list.scrollPos+travel-remaining
+        local stretch=min(12/pitch,.3,visible*.15)
+        list.scrollPos=clamp(pos,-stretch,limit+stretch)
+        local velocity=decay*((c-damping*k)*speed+(damping^2+frequency^2)*k*travel)
+        list.scrollVelocity=pos==list.scrollPos and velocity or 0
+    end
+    return round(list.scrollPos*pixels)/scale
 end
 -- Use the whole video as the backdrop. Rows scroll independently of the
 -- opening animation, so the selected card stays in view after a resize.
@@ -1639,7 +2473,6 @@ local function drawGrid(dt)
     local h=round(w*9/16)
     local captionH=clamp(round(w*.3+(fk-1)*44),round(72*fk),round(121*fk))
     local pitch=h+(compact and round(66*fk) or captionH)
-    s.gridPitch=pitch
     local top=min(round(H*.317),H-h-(compact and 55 or 78))
     local start=(W-cols*w-(cols-1)*gap)/2
     local rows=math.ceil(count/cols)
@@ -1647,14 +2480,17 @@ local function drawGrid(dt)
     s.gridFocus=clamp(s.gridFocus or 1,1,max(1,count))
     if s.gridCols~=cols or s.gridRows~=visible then
         s.gridCols,s.gridRows=cols,visible
-        s.offset=clamp(floor((s.gridFocus-1)/cols),0,max(0,rows-visible))
-        s.scrollPos,s.scrollVelocity=s.offset,0
+        scroll.snap(s,clamp(floor((s.gridFocus-1)/cols),0,max(0,rows-visible)))
     end
-    scrollList(dt,pitch,rows,visible)
+    -- A distinct second gesture can set a target during the reveal. Keep
+    -- the cards together until the panel lands, then animate to that target.
+    local shift=scroll.update(s.gridOpen and s.grid<1 and 0 or dt,pitch,rows,visible,s)
     local progress=1-(1-s.grid)^3
     local slide=round((H+65)*(1-progress))
-    local origin=top-round(s.scrollPos*pitch*scale)/scale
-    local y0=max(min(top,compact and 52 or 72),origin)+slide
+    -- Only opening and closing move the viewport and its chevron. Scroll
+    -- the cards behind a shared edge for bitmaps, text and pointer input.
+    local y0=top+slide
+    local origin=y0-shift
     local open=s.panel=="playlist"
     opacity=progress
     -- A single feathered edge avoids seams between bands at fractional DPI.
@@ -1668,19 +2504,20 @@ local function drawGrid(dt)
     dot(W/2,cy,compact and 16 or 20,black,close and .72 or .45)
     icon("down",W/2,cy,17)
     if count==0 then label(W/2,y0+26,"Playlist is empty",16,5,true) end
-    local first=max(0,floor((y0-slide-origin)/pitch))*cols
+    local first=max(0,floor((y0-origin)/pitch))*cols
     local last=min(count,math.ceil((H-origin)/pitch)*cols,first+19)
     local cells,hasCovers={},false
     local current=num("playlist-pos",-1)+1
     for j=first+1,last do
         local slot=j-1-first
         local x=round(start+(slot%cols)*(w+gap))
-        local y=origin+slide+floor((j-1)/cols)*pitch
+        local y=origin+floor((j-1)/cols)*pitch
         local begin=#events+1
         local item=s.playlist[j]
         local active=j==current
         local hitTop=max(y,y0)
-        local over=open and hitTop<H and region("entry"..j,x,hitTop,w,y+pitch-10-hitTop,function() playCard(j) end)
+        local hitBottom=min(H,y+pitch-10)
+        local over=open and hitTop<hitBottom and region("entry"..j,x,hitTop,w,hitBottom-hitTop,function() playCard(j) end)
         local focus=s.gridKeyboard and s.gridFocus==j or (not s.gridKeyboard and over)
         if focus then box(x-3,y-3,w+6,h+6,11,white,.97) end
         box(x,y,w,h,8,"191919")
@@ -1725,17 +2562,89 @@ local function drawGrid(dt)
         else
             label(x,my,meta,13,4,false,white,.72)
         end
-        if y<y0 then
-            local clip=fmt("{\\clip(0,%d,%d,%d)}",y0,W,H)
-            for n=begin,#events do events[n]=clip..events[n] end
-        end
+        -- A whole card has a 3-unit focus ring outside its thumbnail.
+        -- Allow half a physical pixel for rounding at fractional scales.
+        if y<y0-.5/scale then clipRow(begin,y0,H) end
     end
     if hasCovers then
-        queueSheet(cells,first/cols,start,origin+slide+first/cols*pitch,y0,H,
+        queueSheet(cells,first/cols,start,origin+first/cols*pitch,y0,H,
             {cols=cols,w=w,h=h,gap=gap,pitch=pitch,count=count,tileW=coverW,tileH=coverH})
     end
-    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s.scrollPos,visible,rows,"offset") end
+    if open and s.grid==1 then scrollBar(W-6,top,H-top-14,s,visible,rows) end
     opacity=1
+end
+
+-- mpv's sub-lines can start at the last seek or be empty on older builds.
+-- Read the selected local LRC once per open. If mpv didn't load a subtitle,
+-- also try a same-name lyrics file without changing the selected track.
+local function transcriptLines()
+    if s.lrc~=nil then return s.lrc or native("sub-lines",{}) end
+    s.lrc=false
+    local function fallback() return native("sub-lines",{}) end
+    local track=native("current-tracks/sub")
+    local sid=num("sid")
+    if not track and sid then
+        for _,t in ipairs(s.tracks) do
+            if t.type=="sub" and t.id==sid then track=t break end
+        end
+    end
+    local path=track and track["external-filename"]
+    if not track and not sid then
+        local media=get("path","")
+        if media=="" or media:find("://",1,true) then return fallback() end
+        local dir,file=utils.split_path(media)
+        path=utils.join_path(dir,(file:gsub("%.[^.]+$",""))..".lrc")
+    end
+    if not path or not path:lower():match("%.lrc$") or path:find("://",1,true)
+        or path:match("^[/\\][/\\]") then return fallback() end
+    local info=utils.file_info(path)
+    local limit=2*1024*1024
+    if not info or not info.is_file or (info.size or 0)>limit then return fallback() end
+    local file=io.open(path,"rb")
+    if not file then return fallback() end
+    local data=file:read(limit+1)
+    file:close()
+    if not data or #data>limit or data:find("%z") then return fallback() end
+
+    local cues,offset={},0
+    data=data:gsub("^\239\187\191","")
+    for line in data:gmatch("[^\r\n]+") do
+        local value=line:match("^%s*%[[Oo][Ff][Ff][Ss][Ee][Tt]:%s*([+-]?%d+)%s*%]")
+        if value and #value<=10 then offset=tonumber(value)/1000 end
+        local pos,first=1,#cues+1
+        while true do
+            local m,sec,frac,nextPos=line:match("^%s*%[(%d+):(%d%d?)([%.:,]?%d*)%]()",pos)
+            if not m or #m>6 or tonumber(sec)>=60 or (frac~="" and not frac:match("^[.:,]%d+$")) then break end
+            if #cues>=20000 then return fallback() end
+            local start=tonumber(m)*60+tonumber(sec)+(tonumber("0."..frac:sub(2)) or 0)
+            cues[#cues+1]={start=start,order=#cues+1}
+            pos=nextPos
+        end
+        if first<=#cues then
+            local text=clean(line:sub(pos):gsub("<%d+:%d%d[%.:,]?%d*>",""))
+            for i=first,#cues do cues[i].text=text end
+        end
+    end
+    table.sort(cues,function(a,b)
+        return a.start<b.start or (a.start==b.start and a.order<b.order)
+    end)
+    -- mpv's text decoder ignores the LRC offset tag. Match the displayed
+    -- lyrics for an active track, and honor the tag for standalone lyrics.
+    if track then offset=0 end
+    local lines,finish={},s.duration>0 and s.duration or nil
+    for _,cue in ipairs(cues) do cue.start=cue.start-offset end
+    for i=#cues,1,-1 do
+        local cue=cues[i]
+        if cues[i+1] and cue.start<cues[i+1].start then finish=cues[i+1].start end
+        cue["end"]=finish
+    end
+    -- An empty timestamp clears the previous line but isn't a clickable row.
+    for _,cue in ipairs(cues) do
+        if cue.text~="" then lines[#lines+1]=cue end
+    end
+    if #lines==0 then return fallback() end
+    s.lrc=lines
+    return lines
 end
 
 local function drawPanel(dt)
@@ -1766,7 +2675,7 @@ local function drawPanel(dt)
         end
     end
     if transcript and now>=(s.linesAt or 0) then
-        s.lines=native("sub-lines",{})
+        s.lines=transcriptLines()
         s.linesAt=now+1
     end
     local list=transcript and s.lines or s.chapters
@@ -1776,8 +2685,7 @@ local function drawPanel(dt)
     local height=min(h-header-4,19*rh)
     local bottom=top+height
     local visible=height/rh
-    scrollList(dt,rh,count,visible)
-    local shift=round(s.scrollPos*rh*scale)/scale
+    local shift=scroll.update(dt,rh,count,visible,s)
     local current=currentChapter()
     local delay=transcript and num("sub-delay",0) or 0
     local function rowRegion(id,left,ty,width,th,fn,tip)
@@ -1790,12 +2698,12 @@ local function drawPanel(dt)
         label(x+w/2,top+32*factor*fk,transcript and "No text captions loaded" or "No chapters available",14*factor,5,true)
         if transcript then
             label(x+w/2,top+58*factor*fk,"Select a text track in Subtitles/CC",13*factor,5,false,white,.78)
-            label(x+w/2,top+76*factor*fk,"or drop an SRT file onto mpv.",13*factor,5,false,white,.78)
+            label(x+w/2,top+76*factor*fk,"or drop an SRT or LRC file onto mpv.",13*factor,5,false,white,.78)
         end
     end
     -- Use integer item indices, but move the content by the animated
     -- distance. Draw the partial rows at both edges under the fixed tabs.
-    local firstRow=floor(shift/rh)
+    local firstRow=max(0,floor(shift/rh))
     local cells,frame={},nil
     for j=firstRow+1,min(count,math.ceil((shift+height)/rh)) do
         local begin=#events+1
@@ -1850,16 +2758,13 @@ local function drawPanel(dt)
                 label(x+tx,cy+round(8*fk),fit(clean(text):sub(split),13,w-tx-15,active),13,4,active)
             else label(x+tx,cy,first,13,4,active) end
         end
-        if cy-rh/2<top or cy+rh/2>bottom then
-            local clip=fmt("{\\clip(0,%d,%d,%d)}",top,W,bottom)
-            for n=begin,#events do events[n]=clip..events[n] end
-        end
+        if cy-rh/2<top or cy+rh/2>bottom then clipRow(begin,top,bottom) end
     end
     if frame then
         queueSheet(cells,firstRow,x+16,top+firstRow*rh-shift+(rh-56)/2,top,bottom,
             {cols=1,w=100,h=56,gap=0,pitch=rh,count=count,tileW=frame.w,tileH=frame.h})
     end
-    scrollBar(x+w-6,top,height,s.scrollPos,visible,count,"offset")
+    scrollBar(x+w-6,top,height,s,visible,count)
 end
 
 
@@ -1908,7 +2813,7 @@ local function drawControls()
     local level=muted and 0 or num("volume",0)
     local value=clamp(level/volumeLimit(),0,1)
     box(x-20,y-20,40+ext,40,20,black,pillOpacity)
-    button("mute",value==0 and "muted" or "volume",x,y,40,muted and "Unmute" or "Mute")
+    button("mute",volumeIcon(level),x,y,40,muted and "Unmute" or "Mute")
     s.slider=x+20
     if ext>2 then
         local length=ext*2/3
@@ -2149,8 +3054,15 @@ end
 local function dragMove(r)
     if r.id=="volume" then
         volume(volumeLimit()*(X-s.slider)/48)
-    elseif r.id=="rowSpeed" then
-        speed(sliderSpeed(clamp((X-r.x-10)/(r.w-20),0,1)))
+    elseif r.id=="rowSlider" and r.prop==s.menu then
+        delayEdit.cancel()
+        s.focus=nil
+        local f=clamp((X-r.x-10)/(r.w-20),0,1)
+        if r.range then
+            local steps=round(r.range*1000/delayStep)
+            local v=abs(X-r.x-r.w/2)<.75 and 0 or round((2*f-1)*steps)*delayStep/1000
+            if num(r.prop)~=v then set(r.prop,v) end
+        else speed(sliderSpeed(f)) end
     elseif r.id=="seek" then
         local fine=Y<H-108
         if fine~=r.fine then r.fine,r.anchor,r.anchorTime=fine,X,r.t end
@@ -2159,16 +3071,12 @@ local function dragMove(r)
         else r.t=clamp((X-12)/(W-24),0,1)*s.duration end
     elseif r.scroll then
         local b=r.scroll
-        if b.kind=="offset" then
-            -- Hold the point where the user grabbed the thumb. Clicks
-            -- outside it still center the thumb at the pointer.
-            if not b.grab then
-                b.grab=Y>=b.top and Y<=b.top+b.h and Y-b.top or b.h/2
-            end
-            local pos=clamp((Y-b.y-b.grab)/max(1,b.range),0,1)*b.count
-            s.offset,s.scrollPos,s.scrollVelocity=pos,pos,0
-            if s.panel=="playlist" then s.gridFocus=round(pos)*s.gridCols+1 end
-        else s[b.kind]=round(clamp((Y-b.y-b.h/2)/max(1,b.range),0,1)*b.count) end
+        -- Keep the grab point under the pointer, including on track lists.
+        if not b.grab then b.grab=Y>=b.top and Y<=b.top+b.h and Y-b.top or b.h/2 end
+        local pos=clamp((Y-b.y-b.grab)/max(1,b.range),0,1)*b.count
+        scroll.snap(b.list,pos)
+        if b.list==s.menuList then s.focus=nil end
+        if b.list==s and s.panel=="playlist" then s.gridFocus=round(pos)*s.gridCols+1 end
     elseif r.id=="video" and not r.fast and (abs(X-r.x)>5 or abs(Y-r.y)>5) then
         s.drag=nil
         if builtinDrag and not native("fullscreen") and native("window-dragging") then cmd("begin-vo-dragging") end
@@ -2232,24 +3140,69 @@ local function doubleClick()
     if s.drag then release(true) end
     if not r and not s.menu and not s.panel then run("full")() end
 end
+-- A touchpad contact group owns the entire opening swipe, including
+-- inertia. The next two-finger contact releases the first new delta.
+-- Without contact events, only a quiet interval separates wheel bursts.
+local wheelQuiet=.16
+function scroll.openingWheel(g,dir,amount)
+    if not g.last then return amount end
+    local t=clock()
+    local gap=t-g.last
+    local pad=scroll.pad
+    local contact=pad and pad.last and t-pad.last<wheelQuiet and pad.id
+    if not g.contact and gap<wheelQuiet then g.contact=contact end
+    local nextSwipe=contact and g.contact and contact~=g.contact
+    local stillDown=contact and contact==g.contact and pad.active
+    if nextSwipe or (not stillDown and gap>=wheelQuiet and (dir<0 or s.grid==1)) then
+        g.last=nil
+        return amount
+    end
+    if s.grid<1 and dir<0 then
+        g.strength=g.strength*math.exp(-gap/.09)+amount
+        g.duration=clamp(.42/math.sqrt(g.strength),.16,g.duration)
+    end
+    g.last=t
+end
 local function wheel(dir,amount)
-    if not W then return end
+    amount=amount or 1
+    if not W or amount<=0 or (s.grid>0 and not s.panel) then return end
     local r=pointer()
     wake()
-    if s.menu=="speed" then stepSpeed(dir)
+    local list
+    if s.menu=="speed" or (s.delayY and Y>=s.delayY and r and (r.id=="menu" or r.id:match("^row"))) then stepSlider(dir)
     elseif s.menu then
+        if s.tracksFolded or (s.delayFolded and r and r.id:match("^rowDelay")) then return end
         s.focus=nil
-        s.page=max(0,s.page-dir)
-    elseif s.stats=="keys" and inside(10,10,s.statsWidth or 560,H-35) then s.keyScroll=max(0,s.keyScroll-3*dir)
+        list=s.menuList
+    elseif s.stats and inside(10,10,s.statsWidth or 560,s.statsList.height or H-35) then
+        list=s.statsList
     elseif s.panel and (s.panel=="playlist" or X>W-panelWidth()-28) then
-        local pitch=s.panel=="playlist" and s.gridPitch or panelPitch()
-        local step=listWheelStep(pitch,s.scrollPage or 1)
-        if step<=0 then return end
-        s.gridKeyboard=false
-        s.offset=clamp(s.offset-dir*step*(amount or 1),0,s.scrollLimit or math.huge)
-        if s.panel=="playlist" then s.gridFocus=round(s.offset)*(s.gridCols or gridColumns())+1 end
+        list=s
     elseif r and r.id=="seek" then skip(dir*opts.skipBy)
-    else adjustVolume(dir) end
+    elseif r and (r.id=="volume" or r.id=="mute") then adjustVolume(dir)
+    elseif dir<0 and not s.stats and not s.panel and listWheelStep(compactRow,1)>0 then
+        panel("playlist")
+        s.gridOpen={last=clock(),strength=0,duration=.56}
+        list=s
+    end
+    if list==s and s.gridOpen then
+        if scroll.pad then scroll.pad.poll() end
+        amount=scroll.openingWheel(s.gridOpen,dir,amount)
+        if not amount then return end
+    end
+    if not list or not list.pitch then return end
+    local step=listWheelStep(list.pitch,list.scrollPage,list~=s and list.pitch or nil)
+    if step<=0 then return end
+    if list==s and s.panel=="playlist" then
+        -- A separate upward gesture at the top closes More videos.
+        if dir>0 and round(max(s.offset,s.scrollPos)*s.pitch*scale)<=0 then
+            panel(nil)
+            return
+        end
+        s.gridKeyboard=false
+    end
+    scroll.by(list,-dir*step*amount)
+    if list==s and s.panel=="playlist" then s.gridFocus=round(s.offset)*s.gridCols+1 end
 end
 local function rightClick()
     if not W then return end
@@ -2289,6 +3242,7 @@ local function liftCaptions(visible)
 end
 local function render()
     now=clock()
+    if scroll.pad then scroll.pad.poll() end
     if s.sleep and now>=s.sleep then
         s.sleep,s.minutes=nil,nil
         set("pause",true)
@@ -2300,6 +3254,12 @@ local function render()
     s.frame=now
     scale=min(w/355,h/213,clamp(min(w/1280,h/720),.84,3.5)*clamp(opts.scale,.5,2))
     W,H=round(w/scale),round(h/scale)
+    if H~=s.osdHeight then
+        s.osdHeight=H
+        -- Native text uses a 720-high canvas, even in the miniplayer.
+        local center=54+max(39,round(30*fontScale()))/2
+        set("file-local-options/osd-margin-y",max(0,round(center*720/H-8.5*fontScale())))
+    end
     X,Y=s.mx/scale,s.my/scale
     s.duration=num("duration",0)
     s.time=num("time-pos",0)
@@ -2335,7 +3295,11 @@ local function render()
     s.fade=animate(s.fade,visible,dt,.18)
     liftCaptions(s.fade>.4 and not s.panel)
     local side=s.panel and s.panel~="playlist"
-    s.grid=side and 0 or animate(s.grid,s.panel=="playlist",dt,s.panel and .32 or .23)
+    local duration=s.gridOpen and s.gridOpen.duration or (s.panel and .32 or .23)
+    s.grid=side and 0 or animate(s.grid,s.panel=="playlist",dt,duration)
+    if s.grid==1 and s.gridOpen and not s.gridOpen.last then
+        s.gridOpen=nil
+    end
     s.dock=animate(s.dock,side,dt,.2)
     -- Reconfiguring the video scaler every animation frame can block the
     -- VO on high-quality profiles. Slide the panel over one stable resize.
@@ -2344,7 +3308,7 @@ local function render()
     s.spin=animate(s.spin,s.menu=="settings",dt,.2)
     s.seek=animate(s.seek,(inside(6,H-72,W-12,24) and not s.menu) or drag=="seek",dt,.12)
     s.vol=animate(s.vol,drag=="volume" or (not s.menu and inside(s.volLeft or 64,H-52,43+72*s.vol,48)),dt,.15)
-    if (s.fade>0 or s.stats or s.panel) and now>=(s.readKeys or 0) then readBindings() end
+    if not s.edit and (s.fade>0 or s.stats or s.panel) and now>=(s.readKeys or 0) then readBindings() end
     if s.skip and not s.pendingSkip and now-s.skip.at>=.8 then s.skip=nil end
     local skipping=s.skip~=nil
     if s.fade>0 and not s.panel and s.grid==0 then
@@ -2363,8 +3327,8 @@ local function render()
     elseif skipping and not s.panel then opacity=1 drawTimeline(true) end
     opacity=1
     if s.grid>0 then drawGrid(dt) elseif side then drawPanel(dt) end
-    if s.stats then drawStats() end
-    if s.menu then drawMenu() end
+    if s.stats then drawStats(dt) end
+    if s.menu then drawMenu(dt) end
     local id=hot and hot.id
     if id~=s.hover then s.hover,s.hoverAt=id,now end
     drawTooltip()
@@ -2382,6 +3346,7 @@ local function render()
 end
 
 local function cleanup(keepCovers)
+    delayEdit.cancel()
     cancelSkip()
     space({event="up",canceled=true})
     cancelClick()
@@ -2390,9 +3355,10 @@ local function cleanup(keepCovers)
     liftCaptions(false)
     if s.margin then setMargin(0) s.margin=nil end
     s.loaded,s.menu,s.panel,s.loop,s.skip,s.flash,s.lines,s.source=nil,nil,nil,nil,nil,nil,nil,nil
+    s.lrc,s.osdHeight=nil,nil
     s.ranges,s.readCache={},0
     s.wasLower=nil
-    s.grid,s.dock=0,0
+    s.grid,s.dock,s.gridOpen=0,0,nil
     s.ccOptions,s.ccPending=nil,nil -- mpv resets file-local options at end-file.
     overlay:remove()
     overlay.data=""
@@ -2400,13 +3366,21 @@ local function cleanup(keepCovers)
 end
 mp.register_event("file-loaded",function()
     s.loaded=true
+    -- Native lists, user-defined commands and third-party show-text messages
+    -- cannot be captured by Lua. Give them a centered translucent fallback.
+    for key,value in pairs({
+        ["osd-align-x"]="center",["osd-align-y"]="top",
+        ["osd-font"]=opts.font,["osd-font-size"]=round(17*fontScale()),["osd-bold"]=true,
+        ["osd-border-style"]="opaque-box",["osd-outline-color"]="#BA000000",
+        ["osd-outline-size"]=round(10*fontScale()),["osd-bar"]=false,
+    }) do set("file-local-options/"..key,value) end
     local sid=num("sid")
     if sid and get("file-local-options/sid")=="auto" then
         local preferred=dialogueTrack(native("track-list",{}),sid)
         if preferred~=sid then set("file-local-options/sid",preferred) end
     end
     captionCodecChanged()
-    s.history,s.nextSample={{},{},{}},0
+    s.history,s.nextSample={},0
     s.duration,s.time=num("duration",0),num("time-pos",0)
     local path=get("path","")
     if num("vid") and not native("current-tracks/video/image") then
@@ -2419,13 +3393,18 @@ end)
 mp.register_event("end-file",function() cleanup(true) end)
 mp.observe_property("idle-active","bool",function(_,idle) if idle then flushThumbs() end end)
 mp.register_event("shutdown",function()
+    scroll.focus(nil,false)
     if s.previousMax then set("volume-max",s.previousMax) end
     if builtinDrag then set("input-builtin-dragging",true) end
     cleanup()
 end)
 mp.observe_property("pause","bool",wake)
 mp.observe_property("current-tracks/sub/codec","string",captionCodecChanged)
-mp.observe_property("sid","string",function() s.linesAt=0 end)
+mp.observe_property("sid","string",function()
+    s.linesAt,s.lrc=0,nil
+    if s.panel=="transcript" then scroll.snap(s,0) end
+end)
+mp.observe_property("current-tracks/sub/external-filename","string",function() s.linesAt,s.lrc=0,nil end)
 mp.observe_property("chapter-list","native",function(_,v) s.chapters=v or {} end)
 mp.observe_property("playlist","native",function(_,v)
     s.playlist=v or {}

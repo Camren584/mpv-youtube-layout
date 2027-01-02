@@ -38,7 +38,23 @@ local tasks={
     function() expect("audio-delay",1.7,.001) key("Ctrl+0") end,
     function() expect("audio-delay",0,.001) key("Ctrl++") end,
     function() expect("audio-delay",.1,.001) key("Ctrl+0") end,
-    function() expect("audio-delay",0,.001) end,
+    function()
+        expect("audio-delay",0,.001)
+        mp.set_property_number("audio-delay",.5)
+        mp.set_property_number("sub-delay",-.375)
+        key("Ctrl+9")
+    end,
+    function()
+        expect("sub-delay",0,.001)
+        expect("audio-delay",.5,.001)
+        mp.set_property_number("sub-delay",.2)
+        key("Ctrl+0")
+    end,
+    function()
+        expect("audio-delay",0,.001)
+        expect("sub-delay",.2,.001)
+        key("Ctrl+9")
+    end,
     function() expect("time-pos",12,.25) key("5") end,
     function() expect("time-pos",mp.get_property_number("duration")/2,.25) key("m") end,
     function() expect("mute",true) key("DOWN") end,
@@ -74,7 +90,54 @@ local tasks={
     function() click() end,
     function() expect("speed",1.25,.01) move(962,436) end,
     function() click() end,
-    function() move(1220,338) end,
+    -- Audio tracks starts with the delay editor collapsed.
+    function() move(1080,434) end,
+    function() click() end,
+    function() move(1246,630) end,
+    function() click() end,
+    function() move(1002,606) end,
+    function() down() end,
+    function() expect("audio-delay",-5,.001) move(1204,606) end,
+    function() up() end,
+    function() expect("audio-delay",5,.001) key("LEFT") end,
+    function() expect("audio-delay",4.9,.001) move(1110,606) end,
+    function() click() end,
+    function() expect("audio-delay",.3,.001) move(1103,606) end,
+    function() click() end,
+    function() expect("audio-delay",0,.001) move(1103,556) end,
+    function() click() end,
+    function() key("-") key("3") key("7") key("4") key("BS") end,
+    function() expect("audio-delay",0,.001) key("5") key("ENTER") end,
+    function()
+        expect("audio-delay",-.375,.001)
+        expect("time-pos",mp.get_property_number("duration")*.525,.25)
+        key("RIGHT")
+    end,
+    function() expect("audio-delay",-.275,.001) click() end,
+    function() key("9") key("ESC") end,
+    function() expect("audio-delay",-.275,.001) move(1190,492) end,
+    function() click() end,
+    function() expect("audio-delay",0,.001) key("ENTER") end,
+    -- Opening Audio delay must leave Subtitle delay collapsed.
+    function() move(1090,482) end,
+    function() click() end,
+    function() move(1246,630) end,
+    function() click() end,
+    function() move(970,606) end,
+    function() click() end,
+    function() expect("sub-delay",-.1,.001) key("WHEEL_DOWN") end,
+    function() expect("sub-delay",-.2,.001) key("RIGHT") end,
+    function() expect("sub-delay",-.1,.001) key("RIGHT") end,
+    function() expect("sub-delay",0,.001) move(1103,556) end,
+    function() click() end,
+    function() key("KP_ADD") key("KP1") key("KP0") key("KP5") move(1203,556) end,
+    function() click() end,
+    function() expect("sub-delay",.105,.001) expect("audio-delay",0,.001) move(1190,492) end,
+    function() click() end,
+    function() expect("sub-delay",0,.001) move(962,387) end,
+    function() click() key("z") end,
+    function() expect("sub-delay",-.1,.001) key("x") key("b") end,
+    function() expect("sub-delay",0,.001) expect("deband",true) key("b") move(1220,338) end,
     function() click() end,
     function() expect("volume-max",200) expect("volume",80,1) key("ESC") move(84,692) end,
     function() move(140,692) end,
@@ -140,4 +203,4 @@ mp.register_event("file-loaded",function()
     end
     mp.add_timeout(.6,step)
 end)
-mp.add_timeout(45,function() mp.commandv("quit",99) end)
+mp.add_timeout(#tasks*.45+10,function() mp.commandv("quit",99) end)
