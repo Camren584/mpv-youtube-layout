@@ -4,11 +4,6 @@ A YouTube-style controller for mpv with a slide-up playlist, seek previews, a sp
 
 **[Download the install ZIP](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.zip)** · [Lua only](https://github.com/Camren584/mpv-youtube-layout/releases/latest/download/mpv-youtube-layout.lua) · [Release notes](https://github.com/Camren584/mpv-youtube-layout/releases/latest) · [Install](#install) · [Screenshots](#screenshots) · [Shortcuts](#playback) · [Options](#options)
 
-## Demo
-
-Watch the 45-second v1.4.0 walkthrough. It shows how to preview a scene, browse the playlist, follow timed lyrics and adjust audio and subtitle timing.
-
-https://github.com/user-attachments/assets/14239dc2-2928-453a-a54e-55dec328f92b
 
 **AI disclosure** — I used OpenAI Codex to help write, debug and test code for this fork, draft the documentation and produce the demo. The video and screenshots show the controller running in mpv over landscapes generated with code. The demo adds a pointer, shortcut labels and close-ups.
 
