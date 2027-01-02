@@ -6,21 +6,32 @@ A YouTube-style controller for mpv with a slide-up playlist, seek previews, a sp
 
 ## Demo
 
-Watch the 44-second walkthrough of seek previews, playback controls, the playlist and the floating miniplayer.
+Watch the 45-second v1.4.0 walkthrough. It shows how to preview a scene, browse the playlist, follow timed lyrics and adjust audio and subtitle timing.
 
-https://github.com/user-attachments/assets/640e2280-54aa-4aac-8da7-b08263473abe
+https://github.com/user-attachments/assets/14239dc2-2928-453a-a54e-55dec328f92b
 
-**AI disclosure** — I used OpenAI Codex to help write, debug and test code for this fork, draft the documentation and produce the demo. The video and screenshots show the controller running in mpv over landscapes generated with code.
+**AI disclosure** — I used OpenAI Codex to help write, debug and test code for this fork, draft the documentation and produce the demo. The video and screenshots show the controller running in mpv over landscapes generated with code. The demo adds a pointer, shortcut labels and close-ups.
 
 ## Screenshots
 
 ![The player with the volume slider open, an M shortcut hint and chapter markers](docs/player.jpg)
 
-| Hover the timeline to preview a frame | Press V to browse the playlist |
+| Hover the timeline to preview a frame | Scroll down or press V to open the playlist |
 | --- | --- |
 | ![Preview showing the time and chapter at the pointer](docs/seeking.jpg) | ![More videos with local thumbnails, durations and the current video marked](docs/playlist.jpg) |
 | **Press H to jump to a chapter** | **Press Shift+V to find a subtitle line** |
-| ![Chapter previews with timestamps, copy and loop controls](docs/chapters.jpg) | ![Transcript with the current line highlighted](docs/transcript.jpg) |
+| ![Chapter previews with timestamps, copy and loop controls](docs/chapters.jpg) | ![Transcript with the current line from a timed LRC file highlighted](docs/transcript.jpg) |
+
+<details>
+<summary>Audio and subtitle timing</summary>
+
+| Audio tracks and delay | Subtitle tracks and delay |
+| --- | --- |
+| ![Audio delay set to 300 ms earlier](docs/audio-delay.jpg) | ![Subtitle delay set to 400 ms later with the Ctrl+9 reset shortcut visible](docs/subtitle-delay.jpg) |
+| **Click the value to type milliseconds** | **Press Z or X to adjust subtitle timing** |
+| ![Entering an audio offset of minus 375 milliseconds](docs/exact.jpg) | ![Centered subtitle delay notification below the video title](docs/notification.jpg) |
+
+</details>
 
 <details>
 <summary>Seeking, skipping and the next video</summary>
